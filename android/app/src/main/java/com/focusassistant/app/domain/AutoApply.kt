@@ -1134,8 +1134,15 @@ object ZhaopinApplyEngine {
             return ZhaopinStep(run.copy(seen = seen, idleScrolls = 0, refreshes = run.refreshes + 1, phaseSince = now),
                 ZhaopinAction.RefreshList, log = "没有新职位，回到顶部刷新列表")
         }
+        val skipLog = if (fresh.isEmpty()) null else {
+            val details = fresh.take(2).joinToString("；") { item ->
+                val reason = (decisions[item.index].decision as? AutoApplyDecision.Skip)?.reason ?: "已处理"
+                "「${item.value.position} · ${item.value.company}」$reason"
+            }
+            "跳过 ${fresh.size} 个职位：$details"
+        }
         return ZhaopinStep(run.copy(seen = seen, idleScrolls = idle, refreshes = if (fresh.isNotEmpty()) 0 else run.refreshes, phaseSince = now), ZhaopinAction.ScrollList,
-            log = if (fresh.isNotEmpty()) "跳过 ${fresh.size} 个不符合条件的职位" else null)
+            log = skipLog)
     }
 }
 

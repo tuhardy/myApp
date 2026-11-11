@@ -173,6 +173,12 @@ class BossAutomationService : AccessibilityService() {
     private val wake = Channel<Unit>(Channel.CONFLATED)
     private var lastEventAt = 0L
     private var lastActionAt = 0L
+    /** 与 AccessibilityEvent.eventTime 同为 uptime，避免事件延迟送达被误算成手动操作。 */
+    private var lastActionEventAt = 0L
+    private fun markAction() {
+        lastActionAt = SystemClock.elapsedRealtime()
+        lastActionEventAt = SystemClock.uptimeMillis()
+    }
     private var seenTarget = false
     /** 已经认出过列表页；之后用户再点界面就算手动操作，不再当成「还在自己找页面」。 */
     private var sawList = false
@@ -252,7 +258,11 @@ class BossAutomationService : AccessibilityService() {
         // 第一次自动动作之前允许用户自己切到列表页；但列表已经认出来之后再点（切换职位分类等）就算手动操作，
         // 否则界面离开列表又没人暂停，扫描阶段会在 20 秒后直接停止任务。
         val navigating = lastActionAt == startedAt && !sawList
-        if (manual && !navigating && SystemClock.elapsedRealtime() - lastActionAt > OWN_EVENT_WINDOW_MS) pause("检测到手动操作，已暂停；处理完点悬浮按钮继续")
+        val sinceAction = if (event.eventTime > 0) event.eventTime - lastActionEventAt else SystemClock.elapsedRealtime() - lastActionAt
+        if (manual && !navigating && sinceAction > OWN_EVENT_WINDOW_MS) {
+            BossAutomation.log("检测到手动操作事件：类型 ${event.eventType}，事件距上次动作 ${sinceAction}ms")
+            pause("检测到手动操作，已暂停；处理完点悬浮按钮继续")
+        }
     }
 
     override fun onInterrupt() = halt("系统中断了无障碍服务，已停止")
@@ -284,6 +294,7 @@ class BossAutomationService : AccessibilityService() {
         sawList = false
         startedAt = SystemClock.elapsedRealtime()
         lastActionAt = startedAt
+        lastActionEventAt = SystemClock.uptimeMillis()
         waitingForListNotice = false
         val mode = if (next.live) AutoApplyMode.LIVE else AutoApplyMode.DRY_RUN
         val applyTask = next == BossTask.DRY_RUN || next == BossTask.LIVE
@@ -392,6 +403,7 @@ class BossAutomationService : AccessibilityService() {
         sawList = false
         startedAt = SystemClock.elapsedRealtime()
         lastActionAt = startedAt
+        lastActionEventAt = SystemClock.uptimeMillis()
         BossAutomation.update { it.copy(paused = null) }
         BossAutomation.log("继续执行")
         if (rootInActiveWindow?.packageName?.toString() != platform.packageName && targetRoot() == null) {
@@ -581,14 +593,14 @@ class BossAutomationService : AccessibilityService() {
         ZhaopinAction.TapApply -> clickPath(root, reading.contactPath)
         is ZhaopinAction.PickResume -> clickPath(root, reading.resumeOptionPaths.getOrNull(action.index))
         ZhaopinAction.Confirm -> clickPath(root, reading.confirmPath)
-        ZhaopinAction.Back -> { lastActionAt = SystemClock.elapsedRealtime(); performGlobalAction(GLOBAL_ACTION_BACK) }
+        ZhaopinAction.Back -> { markAction(); performGlobalAction(GLOBAL_ACTION_BACK) }
         ZhaopinAction.ScrollList -> scrollList(root, reading)
         ZhaopinAction.RefreshList -> refreshList(root, reading)
     }
 
     private fun clickPath(root: AccessibilityNodeInfo, path: List<Int>?): Boolean {
         var node: AccessibilityNodeInfo? = path?.let { BossUiMap.find(root, it) } ?: return false
-        lastActionAt = SystemClock.elapsedRealtime()
+        markAction()
         // 部分控件 isClickable 为 false 但声明了点击动作，也可以点；点击被拒时继续向上试可点击的祖先。
         while (node != null) {
             val clickable = node.isClickable || AccessibilityNodeInfo.AccessibilityAction.ACTION_CLICK in node.actionList
@@ -605,14 +617,14 @@ class BossAutomationService : AccessibilityService() {
         ResumeAction.TapResumeButton -> clickPath(root, reading.resumeButtonPath)
         is ResumeAction.PickResume -> clickPath(root, reading.resumeOptionPaths.getOrNull(action.index))
         ResumeAction.Confirm -> clickPath(root, reading.confirmPath)
-        ResumeAction.Back -> { lastActionAt = SystemClock.elapsedRealtime(); performGlobalAction(GLOBAL_ACTION_BACK) }
+        ResumeAction.Back -> { markAction(); performGlobalAction(GLOBAL_ACTION_BACK) }
         ResumeAction.ScrollList -> scrollList(root, reading)
     }
 
     /** 列表到底时滚动会返回 false，这不算找不到元素；没有新内容由状态机的空滚计数触发刷新。 */
     private fun scrollList(root: AccessibilityNodeInfo, reading: BossReading): Boolean {
         val list = reading.listPath?.let { BossUiMap.find(root, it) } ?: return false
-        lastActionAt = SystemClock.elapsedRealtime()
+        markAction()
         list.performAction(AccessibilityNodeInfo.ACTION_SCROLL_FORWARD)
         return true
     }
@@ -624,33 +636,38 @@ class BossAutomationService : AccessibilityService() {
         repeat(MAX_REFRESH_SCROLLS) {
             if (task == null || paused != null) return true
             val list = currentReading.listPath?.let { BossUiMap.find(currentRoot, it) } ?: return false
-            if (AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_BACKWARD !in list.actionList) return false
-            lastActionAt = SystemClock.elapsedRealtime()
-            if (!list.performAction(AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD)) {
-                val metrics = resources.displayMetrics
-                val x = metrics.widthPixels / 2f
-                val path = Path().apply {
-                    moveTo(x, metrics.heightPixels * REFRESH_START_RATIO)
-                    lineTo(x, metrics.heightPixels * REFRESH_END_RATIO)
-                }
-                val gesture = GestureDescription.Builder()
-                    .addStroke(GestureDescription.StrokeDescription(path, 0, REFRESH_GESTURE_MS)).build()
-                overlay?.setGesturePassthrough(true)
-                try {
-                    lastActionAt = SystemClock.elapsedRealtime()
-                    val dispatched = dispatchGesture(gesture, null, null)
-                    if (dispatched) delay(REFRESH_SETTLE_MS)
-                    return dispatched
-                } finally {
-                    overlay?.setGesturePassthrough(false)
-                    lastActionAt = SystemClock.elapsedRealtime()
+            val canScrollBackward = AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_BACKWARD in list.actionList
+            if (canScrollBackward) {
+                markAction()
+                if (list.performAction(AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD)) {
+                    delay(repository.state.value.autoApply.settings.stepDelayMs)
+                    val target = readTarget() ?: return false
+                    if (target.second.observation.screen != BossScreen.JOB_LIST) return false
+                    currentRoot = target.first
+                    currentReading = target.second
+                    return@repeat
                 }
             }
-            delay(repository.state.value.autoApply.settings.stepDelayMs)
-            val target = readTarget() ?: return false
-            if (target.second.observation.screen != BossScreen.JOB_LIST) return false
-            currentRoot = target.first
-            currentReading = target.second
+            // 到顶后系统会移除 SCROLL_BACKWARD；这正是下拉刷新的时机，不是找不到列表或刷新失败。
+            BossAutomation.log(if (canScrollBackward) "列表拒绝向后滚动，尝试固定下拉刷新" else "职位列表已回顶部，执行固定下拉刷新")
+            val metrics = resources.displayMetrics
+            val x = metrics.widthPixels / 2f
+            val path = Path().apply {
+                moveTo(x, metrics.heightPixels * REFRESH_START_RATIO)
+                lineTo(x, metrics.heightPixels * REFRESH_END_RATIO)
+            }
+            val gesture = GestureDescription.Builder()
+                .addStroke(GestureDescription.StrokeDescription(path, 0, REFRESH_GESTURE_MS)).build()
+            overlay?.setGesturePassthrough(true)
+            try {
+                markAction()
+                val dispatched = dispatchGesture(gesture, null, null)
+                if (dispatched) delay(REFRESH_SETTLE_MS)
+                return dispatched
+            } finally {
+                overlay?.setGesturePassthrough(false)
+                markAction()
+            }
         }
         return false
     }
@@ -661,12 +678,12 @@ class BossAutomationService : AccessibilityService() {
             AutoApplyAction.Wait -> true
             is AutoApplyAction.OpenCard -> click(reading.cardPaths.getOrNull(action.index))
             AutoApplyAction.TapContact -> click(reading.contactPath)
-            AutoApplyAction.Back -> { lastActionAt = SystemClock.elapsedRealtime(); performGlobalAction(GLOBAL_ACTION_BACK) }
+            AutoApplyAction.Back -> { markAction(); performGlobalAction(GLOBAL_ACTION_BACK) }
             AutoApplyAction.ScrollList -> scrollList(root, reading)
             AutoApplyAction.RefreshList -> refreshList(root, reading)
             is AutoApplyAction.SendGreeting -> {
                 val input = reading.inputPath?.let { BossUiMap.find(root, it) } ?: return false
-                lastActionAt = SystemClock.elapsedRealtime()
+                markAction()
                 val typed = input.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT,
                     Bundle().apply { putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, action.text) })
                 if (!typed) return false
@@ -679,7 +696,7 @@ class BossAutomationService : AccessibilityService() {
                 val send = again.sendPath?.let { BossUiMap.find(fresh, it) } ?: return false
                 var node: AccessibilityNodeInfo = send
                 while (!node.isClickable) node = node.parent ?: return false
-                lastActionAt = SystemClock.elapsedRealtime()
+                markAction()
                 node.performAction(AccessibilityNodeInfo.ACTION_CLICK)
             }
         }
