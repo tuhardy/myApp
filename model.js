@@ -1378,7 +1378,7 @@
   // 自动投递规则与 Android domain/AutoApply.kt 同口径；原型只用来模拟试运行，不操作任何 App。
   const AUTO_PRESET_NAME_MAX = 20;
   const AUTO_APPLY_LIMITS = Object.freeze({ maxPresets: 10, maxPresetName: AUTO_PRESET_NAME_MAX,  defaultDailyLimit: 30, maxDailyLimit: 100, defaultStepDelaySeconds: 1, minStepDelaySeconds: 1, maxStepDelaySeconds: 30, maxKeywords: 30, maxKeyword: 30, maxCity: 20, maxGreeting: 300, maxSalaryK: 1000, maxResumes: 10, maxResumeName: 80 });
-  const AUTO_APPLY_SALARY = /^\s*(\d+(?:\.\d+)?)\s*(?:[-~]\s*(\d+(?:\.\d+)?))?\s*([Kk]|万|元\/(?:天|时|小时|月))/;
+  const AUTO_APPLY_SALARY = /^\s*(\d+(?:\.\d+)?)\s*(?:[-~]\s*(\d+(?:\.\d+)?))?\s*([Kk]|万|元\/(?:天|时|小时|月)|元)/;
 
   function defaultAutoApplySettings() {
     return { includeKeywords: [], excludeKeywords: [], minSalaryK: null, city: "", companyBlacklist: [], dailyLimit: AUTO_APPLY_LIMITS.defaultDailyLimit, stepDelaySeconds: AUTO_APPLY_LIMITS.defaultStepDelaySeconds, greeting: "", riskAccepted: false, resumes: [], presets: [], activePresetId: null,
@@ -1437,7 +1437,7 @@
     const low = Number(match[1]);
     if (match[3] === "K" || match[3] === "k") return Math.trunc(low);
     if (match[3] === "万") return Math.trunc(low * 10);
-    if (match[3] === "元/月") return Math.trunc(low / 1000);
+    if (match[3] === "元/月" || match[3] === "元") return Math.trunc(low / 1000);
     return null;
   }
 
@@ -1485,7 +1485,7 @@
   }
 
   /**
-   * records: [{ jobKey, company, day: "YYYY-MM-DD", result: "contacted" | "applied" | "already" | "failed", platform }]
+   * records: [{ jobKey, company, day: "YYYY-MM-DD", result: "contacted" | "applied" | "already" | "failed" | "unavailable", platform }]
    * 去重与「同公司每天一次」只看同一平台的记录。
    */
   function autoApplyDecision(card, settings, records, day, platform = "boss") {
@@ -1493,7 +1493,8 @@
     if (!String(card.position ?? "").trim() || !String(card.company ?? "").trim()) return { apply: false, reason: "未识别出职位或公司" };
     const key = autoApplyJobKey(card);
     const own = records.filter(item => recordPlatform(item) === platform);
-    if (own.some(item => item.jobKey === key && item.result !== "failed")) return { apply: false, reason: platform === "zhaopin" ? "已投递过" : "已沟通过" };
+    const previous = own.find(item => item.jobKey === key && item.result !== "failed");
+    if (previous) return { apply: false, reason: previous.result === "unavailable" ? "职位已下线" : platform === "zhaopin" ? "已投递过" : "已沟通过" };
     const company = String(card.company).trim().toLowerCase();
     if (own.some(item => isReach(item) && String(item.company).trim().toLowerCase() === company && item.day === day)) return { apply: false, reason: "今天已联系过这家公司" };
     const black = settings.companyBlacklist.find(word => includes(card.company, word));
