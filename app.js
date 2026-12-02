@@ -55,7 +55,7 @@
     musicImportedTracks: [], musicImportDraft: null, musicDirectoryHandle: null, nextMusicTrackId: 1,
     musicPlayMode: "repeat-all", musicQueueIds: MUSIC_TRACKS.map(track => track.id), musicPlayerOpen: false, musicQueuePlayedOpen: false, nextMusicListenId: 1,
     musicPlaylist: null, musicPlaylists: initialMusicPlaylists(), nextMusicPlaylistId: 1, musicHistoryPeriod: "week", musicHistoryAnchor: new Date(), musicHistoryPickerOpen: false, musicHistoryPickerCursor: null,
-    musicListens: initialMusicListens(), musicRankLimit: UI.musicRankPageSize, musicTrendBins: [], musicTrendSelection: null,
+    musicListens: initialMusicListens(), musicRankLimit: UI.musicRankPageSize, musicTrendBins: [], musicTrendSelection: null, musicFeaturedOffset: 0,
     openProjects: new Set(), progressEntries: [], progressDrafts: new Map(), nextProgressId: 1,
     pendingProgressPrompts: [], progressDialogRecord: null, progressReturnHome: false,
     diaryEntries: FocusModel.initialDiaryEntries(), diaryMonth: localDateKey(new Date()).slice(0, 7), diarySearch: "",
@@ -434,10 +434,9 @@
     session.lastSavedAt = now;
     const record = { id: session.id, trackId: session.trackId, playedAt: session.playedAt, seconds };
     const index = state.musicListens.findIndex(item => item.id === record.id);
-    if (index < 0) state.musicListens.push(record);
+    if (index < 0) { state.musicListens.push(record); renderMusicFeatured(); }
     else state.musicListens[index] = record;
     renderMusicHistory();
-    renderMusicRecent();
   }
 
   function beginMusicListenSession(track) {
@@ -661,6 +660,17 @@
       : comparison.difference === 0 ? `与${name}持平`
         : `比${name}${comparison.difference > 0 ? "多" : "少"} ${musicDurationText(Math.abs(comparison.difference))}`;
     compare.dataset.trend = !comparison.previous || comparison.difference === 0 ? "flat" : comparison.difference > 0 ? "up" : "down";
+    const lead = summary.ranking[0];
+    const highlight = $("music-history-highlight");
+    highlight.hidden = !lead;
+    if (lead) {
+      updateMusicCover("music-history-highlight-cover", lead);
+      $("music-history-highlight-title").textContent = lead.title;
+      $("music-history-highlight-artist").textContent = lead.artist;
+      $("music-history-highlight-plays").textContent = `${lead.plays} 次`;
+      highlight.setAttribute("aria-label", `播放本期主打 ${lead.title}，${lead.artist}，${lead.plays} 次`);
+      highlight.onclick = () => playMusicTrack(lead);
+    }
   }
 
   function musicTrendBinLabel(bin, index) {
@@ -684,7 +694,18 @@
       : `${selected === null ? "最多 " : ""}${label} · ${musicDurationText(bin.seconds)}`;
     $("music-history-trend-readout").textContent = text;
     chart.classList.toggle("has-selection", selected !== null);
-    chart.querySelectorAll(".trend-bar").forEach((bar, barIndex) => bar.classList.toggle("selected", barIndex === selected));
+    const crosshair = chart.querySelector(".music-history-trend-crosshair");
+    const dot = chart.querySelector(".music-history-trend-selected-dot");
+    if (crosshair && dot && index !== null) {
+      const x = 8 + index / Math.max(1, bins.length - 1) * 344;
+      const y = 16 + (1 - bin.seconds / Math.max(1, peak)) * 120;
+      crosshair.setAttribute("x1", String(x));
+      crosshair.setAttribute("x2", String(x));
+      crosshair.toggleAttribute("hidden", selected === null);
+      dot.setAttribute("cx", String(x));
+      dot.setAttribute("cy", String(y));
+      dot.toggleAttribute("hidden", selected === null);
+    }
     chart.setAttribute("aria-valuemax", String(Math.max(0, bins.length - 1)));
     chart.setAttribute("aria-valuenow", String(index ?? 0));
     chart.setAttribute("aria-valuetext", text);
@@ -730,19 +751,40 @@
     const peak = Math.max(0, ...trend.map(bin => bin.seconds));
     const total = trend.reduce((sum, bin) => sum + bin.seconds, 0);
     const chart = $("music-history-trend");
-    chart.classList.toggle("hour-distribution", trend.length > UI.weekDays);
-    chart.dataset.peak = peak ? musicDurationText(peak) : "";
-    chart.replaceChildren(...trend.map(bin => {
-      const column = element("div", "trend-column");
-      const bar = element("div", `trend-bar${bin.seconds === 0 ? " empty" : bin.seconds === peak ? " peak" : ""}`);
-      bar.style.height = `${peak ? bin.seconds / peak * 100 : 0}%`;
-      column.append(bar);
-      return column;
+    chart.classList.remove("hour-distribution");
+    chart.dataset.peak = "";
+    const ns = "http://www.w3.org/2000/svg";
+    const svgNode = (tag, attributes = {}) => {
+      const node = document.createElementNS(ns, tag);
+      Object.entries(attributes).forEach(([key, value]) => node.setAttribute(key, String(value)));
+      return node;
+    };
+    const svg = svgNode("svg", { class: "music-history-trend-svg", viewBox: "0 0 360 160", "aria-hidden": "true" });
+    [16, 76, 136].forEach(y => svg.append(svgNode("line", { class: "music-history-trend-grid", x1: 0, x2: 360, y1: y, y2: y })));
+    const points = trend.map((bin, index) => ({
+      x: 8 + index / Math.max(1, trend.length - 1) * 344,
+      y: 16 + (1 - bin.seconds / Math.max(1, peak)) * 120
     }));
+    const line = points.map((point, index) => `${index ? "L" : "M"}${point.x} ${point.y}`).join(" ");
+    if (points.length) {
+      svg.append(svgNode("path", { class: "music-history-trend-area", d: `${line} L${points.at(-1).x} 136 L${points[0].x} 136 Z` }));
+      svg.append(svgNode("path", { class: "music-history-trend-line", d: line }));
+      svg.append(svgNode("circle", { class: "music-history-trend-end-dot", cx: points.at(-1).x, cy: points.at(-1).y, r: 4 }));
+    }
+    svg.append(svgNode("line", { class: "music-history-trend-crosshair", y1: 16, y2: 136, hidden: "hidden" }));
+    svg.append(svgNode("circle", { class: "music-history-trend-selected-dot", r: 4, hidden: "hidden" }));
+    chart.replaceChildren(svg);
     const labels = trend.length <= UI.weekDays ? trend : Array.from({ length: UI.chartAxisLabels }, (_, index) => trend[Math.round(index * (trend.length - 1) / (UI.chartAxisLabels - 1))]);
     $("music-history-axis").replaceChildren(...labels.map(bin => element("span", "", bin.label)));
+    $("music-history-trend-table").replaceChildren(...trend.map((bin, index) => {
+      const row = element("tr");
+      const heading = element("th", "", musicTrendBinLabel(bin, index));
+      heading.scope = "row";
+      row.append(heading, element("td", "", musicDurationText(bin.seconds)));
+      return row;
+    }));
     $("music-history-trend-title").textContent = { day: "逐小时播放时长", week: "每日播放时长", month: "每日播放时长", year: "每月播放时长" }[state.musicHistoryPeriod];
-    $("music-history-trend-note").textContent = total ? "按开始播放时刻汇总；点按、滑动或用方向键查看。" : "这个周期还没有示例播放记录。";
+    $("music-history-trend-note").textContent = total ? "按开始播放时刻汇总；点按、滑动或用方向键查看。" : "这个周期还没有播放记录。";
     renderMusicTrendSelection();
   }
 
@@ -762,7 +804,7 @@
     const days = new Map();
     for (const record of state.musicListens) {
       const playedAt = new Date(record.playedAt);
-      const track = MUSIC_TRACKS.find(item => item.id === record.trackId);
+      const track = musicLibraryTracks().find(item => item.id === record.trackId);
       if (!Number.isFinite(playedAt.getTime()) || !track) continue;
       const seconds = Number.isFinite(record.seconds) && record.seconds >= 0 ? record.seconds : track.seconds;
       const key = localDateKey(playedAt);
@@ -1208,16 +1250,37 @@
     }
   }
 
-  function renderMusicRecent() {
+  function renderMusicFeatured() {
     const tracks = musicLibraryTracks();
     const byId = new Map(tracks.map(track => [track.id, track]));
-    const seen = new Set();
-    const recent = [];
-    [...state.musicListens].sort((left, right) => new Date(right.playedAt) - new Date(left.playedAt)).forEach(record => {
-      const track = byId.get(record.trackId);
-      if (track && !seen.has(track.id) && recent.length < 2) { seen.add(track.id); recent.push(track); }
+    const recentIds = [...new Set([...state.musicListens]
+      .sort((left, right) => new Date(right.playedAt) - new Date(left.playedAt))
+      .map(record => record.trackId))];
+    const recentSet = new Set(recentIds);
+    const pool = [...recentIds.map(id => byId.get(id)).filter(Boolean), ...tracks.filter(track => !recentSet.has(track.id))];
+    if (!pool.length) {
+      $("music-featured-list").replaceChildren(element("p", "music-search-empty", "导入歌曲后，可在这里连续浏览本机曲库。"));
+      return;
+    }
+    const offset = state.musicFeaturedOffset % pool.length;
+    const chosen = Array.from({ length: Math.min(6, pool.length) }, (_, index) => pool[(offset + index) % pool.length]);
+    const cards = chosen.map(track => {
+      const button = element("button", "music-featured-card");
+      button.type = "button";
+      button.dataset.musicTrack = track.title;
+      button.dataset.musicTrackId = track.id;
+      button.dataset.musicArtist = track.artist;
+      button.setAttribute("aria-label", `播放精选歌曲 ${track.title}，${track.artist}`);
+      const copy = element("span", "music-featured-copy");
+      copy.append(element("strong", "", track.title), element("small", "", track.artist),
+        element("span", "", track.sourceFile ? "本次导入" : recentSet.has(track.id) ? "近期常听" : "示例曲库"));
+      const play = element("span", "music-featured-play");
+      play.append(icon("play"));
+      button.append(buildMusicTrackCover(track), copy, play);
+      button.addEventListener("click", () => playMusicTrack(track));
+      return button;
     });
-    $("music-recent-list").replaceChildren(...recent.map(track => buildMusicSongRow(track)));
+    $("music-featured-list").replaceChildren(...cards);
   }
 
   function paintMusicProgressRange(range) {
@@ -1230,14 +1293,18 @@
     const active = musicAudio && musicAudioTrackId === track.id;
     const duration = active && Number.isFinite(musicAudio.duration) ? musicAudio.duration : Number(track.seconds) || 0;
     const position = active ? musicAudio.currentTime : 0;
-    const range = $("music-player-progress");
-    range.max = String(Math.max(1, Math.round(duration * 1000)));
-    if (!musicProgressDragging) range.value = String(Math.round(position * 1000));
-    range.disabled = !active || duration <= 0;
-    paintMusicProgressRange(range);
+    const ranges = [$("music-player-progress"), $("music-main-progress")];
+    ranges.forEach(range => {
+      range.max = String(Math.max(1, Math.round(duration * 1000)));
+      if (!musicProgressDragging) range.value = String(Math.round(position * 1000));
+      range.disabled = !active || duration <= 0;
+      paintMusicProgressRange(range);
+      range.setAttribute("aria-valuetext", `${musicClockText(position)}，共 ${musicClockText(duration)}`);
+    });
     $("music-player-position").textContent = musicClockText(position);
     $("music-player-duration").textContent = musicClockText(duration);
-    range.setAttribute("aria-valuetext", `${musicClockText(position)}，共 ${musicClockText(duration)}`);
+    $("music-main-position").textContent = musicClockText(position);
+    $("music-main-duration").textContent = musicClockText(duration);
     $("music-mini-progress-fill").style.width = `${duration > 0 ? Math.min(100, position / duration * 100) : 0}%`;
     const queueMeter = document.querySelector(".music-queue-current-meter");
     if (queueMeter) {
@@ -1255,7 +1322,9 @@
   function renderMusic() {
     const playerOpen = state.musicPlayerOpen;
     const detailOpen = !playerOpen && Boolean(state.musicPlaylist);
-    document.querySelector(".phone").classList.toggle("music-player-open", playerOpen);
+    const phone = document.querySelector(".phone");
+    phone.classList.toggle("music-active", !$("page-music").hidden);
+    phone.classList.toggle("music-player-open", playerOpen);
     $("music-player-screen").hidden = !playerOpen;
     $("music-mini").hidden = $("page-music").hidden || playerOpen;
     $("music-mini").dataset.playing = String(state.musicPlaying);
@@ -1266,7 +1335,7 @@
     renderMusicPlaylists();
     if (detailOpen) renderMusicPlaylist();
     renderMusicHistory();
-    renderMusicRecent();
+    renderMusicFeatured();
     document.querySelectorAll("[data-music-tab]").forEach(tab => {
       const selected = tab.dataset.musicTab === state.musicTab;
       tab.setAttribute("aria-selected", String(selected));
@@ -6277,6 +6346,15 @@
     renderMusic();
   });
   $("music-main-toggle").addEventListener("click", toggleMusicPlayback);
+  $("music-main-previous").addEventListener("click", () => stepMusic(-1));
+  $("music-main-next").addEventListener("click", () => stepMusic(1));
+  $("music-featured-refresh").addEventListener("click", () => {
+    const total = musicLibraryTracks().length;
+    if (!total) return;
+    state.musicFeaturedOffset = (state.musicFeaturedOffset + 6) % total;
+    renderMusicFeatured();
+    toast(total <= 6 ? "当前曲库只有这些歌曲" : "已换一批精选歌曲");
+  });
   $("music-mini-toggle").addEventListener("click", toggleMusicPlayback);
   $("music-player-toggle").addEventListener("click", toggleMusicPlayback);
   $("music-current-open").addEventListener("click", openMusicPlayer);
@@ -6290,16 +6368,20 @@
     showMusicQueueDialog();
   });
   $("music-edit").addEventListener("click", showMusicEditDialog);
-  $("music-player-progress").addEventListener("input", event => {
-    musicProgressDragging = true;
-    paintMusicProgressRange(event.target);
-    $("music-player-position").textContent = musicClockText(Number(event.target.value) / 1000);
-  });
-  $("music-player-progress").addEventListener("change", event => {
-    if (musicAudio) musicAudio.currentTime = Number(event.target.value) / 1000;
-    musicProgressDragging = false;
-    renderMusicProgress();
-  });
+  function bindMusicProgressControl(rangeId, positionId) {
+    $(rangeId).addEventListener("input", event => {
+      musicProgressDragging = true;
+      paintMusicProgressRange(event.target);
+      $(positionId).textContent = musicClockText(Number(event.target.value) / 1000);
+    });
+    $(rangeId).addEventListener("change", event => {
+      if (musicAudio) musicAudio.currentTime = Number(event.target.value) / 1000;
+      musicProgressDragging = false;
+      renderMusicProgress();
+    });
+  }
+  bindMusicProgressControl("music-player-progress", "music-player-position");
+  bindMusicProgressControl("music-main-progress", "music-main-position");
   $("music-cover-input").addEventListener("change", event => {
     const file = event.target.files[0];
     if (file && musicCoverDraft) {

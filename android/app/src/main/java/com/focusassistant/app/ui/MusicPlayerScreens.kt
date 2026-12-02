@@ -40,7 +40,7 @@ import androidx.compose.ui.window.DialogProperties
 import com.focusassistant.app.domain.*
 import kotlin.math.roundToInt
 
-private val PlayerOrange = Color(0xFFEF5B24)
+private val PlayerOrange = Color(0xFFED805B)
 private val PlayerAmbientBase = Color(0xFFEEF1F0)
 
 @Composable
@@ -76,33 +76,33 @@ private fun PlayerControlPanel(
     val playback = state.playback
     Surface(Modifier.fillMaxWidth(), shape = RoundedCornerShape(topStart = 30.dp, topEnd = 30.dp),
         color = Color.White, shadowElevation = 14.dp) {
-        Column(Modifier.fillMaxWidth().padding(start = 24.dp, end = 24.dp, top = 20.dp, bottom = 20.dp)) {
-            Text(track.title, fontSize = 28.sp, lineHeight = 35.sp,
-                fontWeight = FontWeight.SemiBold, letterSpacing = (-0.6).sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
-            Text(track.artist, Modifier.padding(top = 4.dp), color = MusicMuted, fontSize = 14.sp)
+        Column(Modifier.fillMaxWidth().padding(start = 22.dp, end = 22.dp, top = 17.dp, bottom = 18.dp)) {
+            Text(track.title, fontSize = 24.sp, lineHeight = 31.sp,
+                fontWeight = FontWeight.SemiBold, letterSpacing = (-0.5).sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            Text(track.artist, Modifier.padding(top = 3.dp), color = MusicMuted, fontSize = 12.sp)
             Row(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically) {
                 TextButton(onClick = onMode, Modifier.heightIn(min = 44.dp), contentPadding = PaddingValues(0.dp)) {
                     Icon(if (playback.mode == MusicPlayMode.SHUFFLE) Icons.Outlined.Shuffle else Icons.Outlined.Repeat,
-                        null, Modifier.size(18.dp), tint = MusicMuted)
-                    Spacer(Modifier.width(7.dp)); Text(playback.mode.label, fontSize = 13.sp)
+                        null, Modifier.size(16.dp), tint = MusicMuted)
+                    Spacer(Modifier.width(6.dp)); Text(playback.mode.label, fontSize = 11.sp)
                 }
                 TextButton(onClick = onQueue, Modifier.heightIn(min = 44.dp), contentPadding = PaddingValues(0.dp)) {
-                    Icon(Icons.AutoMirrored.Outlined.QueueMusic, null, Modifier.size(19.dp), tint = MusicMuted)
-                    Spacer(Modifier.width(7.dp)); Text("播放队列 · ${playback.queueIds.size}", fontSize = 13.sp, maxLines = 1)
+                    Icon(Icons.AutoMirrored.Outlined.QueueMusic, null, Modifier.size(17.dp), tint = MusicMuted)
+                    Spacer(Modifier.width(6.dp)); Text("播放队列 · ${playback.queueIds.size}", fontSize = 11.sp, maxLines = 1)
                 }
             }
             PlaybackProgress(playback.positionMs, playback.durationMs, onSeek, Modifier.padding(top = 8.dp))
-            Row(Modifier.fillMaxWidth().padding(top = 12.dp), horizontalArrangement = Arrangement.spacedBy(34.dp, Alignment.CenterHorizontally),
+            Row(Modifier.fillMaxWidth().padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(28.dp, Alignment.CenterHorizontally),
                 verticalAlignment = Alignment.CenterVertically) {
-                IconButton(onClick = onPrevious, Modifier.size(52.dp)) { Icon(Icons.Outlined.SkipPrevious, "上一首", Modifier.size(29.dp)) }
-                FilledIconButton(onClick = onToggle, Modifier.size(68.dp).shadow(12.dp, CircleShape,
-                    ambientColor = PlayerOrange.copy(alpha = 0.28f), spotColor = PlayerOrange.copy(alpha = 0.34f)),
+                IconButton(onClick = onPrevious, Modifier.size(46.dp)) { Icon(Icons.Outlined.SkipPrevious, "上一首", Modifier.size(25.dp)) }
+                FilledIconButton(onClick = onToggle, Modifier.size(60.dp).shadow(10.dp, CircleShape,
+                    ambientColor = PlayerOrange.copy(alpha = 0.24f), spotColor = PlayerOrange.copy(alpha = 0.3f)),
                     shape = CircleShape, colors = IconButtonDefaults.filledIconButtonColors(containerColor = PlayerOrange, contentColor = Color.White)) {
                     Icon(if (playback.playing) Icons.Outlined.Pause else Icons.Outlined.PlayArrow,
-                        if (playback.playing) "暂停" else "播放", Modifier.size(30.dp))
+                        if (playback.playing) "暂停" else "播放", Modifier.size(26.dp))
                 }
-                IconButton(onClick = onNext, Modifier.size(52.dp)) { Icon(Icons.Outlined.SkipNext, "下一首", Modifier.size(29.dp)) }
+                IconButton(onClick = onNext, Modifier.size(46.dp)) { Icon(Icons.Outlined.SkipNext, "下一首", Modifier.size(25.dp)) }
             }
         }
     }

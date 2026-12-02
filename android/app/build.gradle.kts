@@ -24,8 +24,8 @@ android {
         applicationId = "com.focusassistant.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 69
-        versionName = "1.1.10"
+        versionCode = 71
+        versionName = "1.1.12"
     }
 
     buildTypes {
