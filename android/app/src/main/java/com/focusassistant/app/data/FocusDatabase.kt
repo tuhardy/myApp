@@ -16,6 +16,10 @@ import kotlinx.coroutines.flow.Flow
 internal data class ProjectRow(@PrimaryKey val id: String, val payload: String, val position: Int)
 @Entity(tableName = "todos")
 internal data class TodoRow(@PrimaryKey val id: String, val payload: String, val position: Int)
+@Entity(tableName = "habits")
+internal data class HabitRow(@PrimaryKey val id: String, val payload: String, val position: Int)
+@Entity(tableName = "habit_logs")
+internal data class HabitLogRow(@PrimaryKey val id: String, val payload: String, val position: Int)
 @Entity(tableName = "sessions")
 internal data class SessionRow(@PrimaryKey val id: String, val payload: String, val position: Int)
 @Entity(tableName = "progress")
@@ -53,6 +57,8 @@ internal data class MusicPlaylistRow(@PrimaryKey val id: String, val payload: St
 internal interface FocusDao {
     @Query("SELECT * FROM projects ORDER BY position") suspend fun projects(): List<ProjectRow>
     @Query("SELECT * FROM todos ORDER BY position") suspend fun todos(): List<TodoRow>
+    @Query("SELECT * FROM habits ORDER BY position") suspend fun habits(): List<HabitRow>
+    @Query("SELECT * FROM habit_logs ORDER BY position") suspend fun habitLogs(): List<HabitLogRow>
     @Query("SELECT * FROM sessions ORDER BY position") suspend fun sessions(): List<SessionRow>
     @Query("SELECT * FROM progress ORDER BY position") suspend fun progress(): List<ProgressRow>
     @Query("SELECT * FROM settings WHERE id = 1") suspend fun settings(): SettingsRow?
@@ -63,12 +69,16 @@ internal interface FocusDao {
     @Query("UPDATE store_revision SET revision = revision + 1 WHERE id = 1") suspend fun bumpRevision()
     @Insert(onConflict = OnConflictStrategy.REPLACE) suspend fun putProjects(rows: List<ProjectRow>)
     @Insert(onConflict = OnConflictStrategy.REPLACE) suspend fun putTodos(rows: List<TodoRow>)
+    @Insert(onConflict = OnConflictStrategy.REPLACE) suspend fun putHabits(rows: List<HabitRow>)
+    @Insert(onConflict = OnConflictStrategy.REPLACE) suspend fun putHabitLogs(rows: List<HabitLogRow>)
     @Insert(onConflict = OnConflictStrategy.REPLACE) suspend fun putSessions(rows: List<SessionRow>)
     @Insert(onConflict = OnConflictStrategy.REPLACE) suspend fun putProgress(rows: List<ProgressRow>)
     @Insert(onConflict = OnConflictStrategy.REPLACE) suspend fun putSettings(row: SettingsRow)
     @Insert(onConflict = OnConflictStrategy.REPLACE) suspend fun putTimer(row: TimerRow)
     @Query("DELETE FROM projects WHERE id IN (:ids)") suspend fun removeProjects(ids: List<String>)
     @Query("DELETE FROM todos WHERE id IN (:ids)") suspend fun removeTodos(ids: List<String>)
+    @Query("DELETE FROM habits WHERE id IN (:ids)") suspend fun removeHabits(ids: List<String>)
+    @Query("DELETE FROM habit_logs WHERE id IN (:ids)") suspend fun removeHabitLogs(ids: List<String>)
     @Query("DELETE FROM sessions WHERE id IN (:ids)") suspend fun removeSessions(ids: List<String>)
     @Query("DELETE FROM progress WHERE id IN (:ids)") suspend fun removeProgress(ids: List<String>)
     @Query("DELETE FROM active_timer") suspend fun clearTimer()
@@ -106,7 +116,7 @@ internal interface FocusDao {
     @Query("DELETE FROM music_playlists WHERE id IN (:ids)") suspend fun removeMusicPlaylists(ids: List<String>)
 }
 
-@Database(entities = [ProjectRow::class, TodoRow::class, SessionRow::class, ProgressRow::class, SettingsRow::class, TimerRow::class, RevisionRow::class, DiaryRow::class, DiaryDraftRow::class, AssetAccountRow::class, AssetSnapshotRow::class, WishRow::class, JobOpportunityRow::class, AutoApplyRecordRow::class, AutoApplySettingsRow::class, MusicTrackRow::class, MusicListenRow::class, MusicPlaylistRow::class], version = 9, exportSchema = false)
+@Database(entities = [ProjectRow::class, TodoRow::class, HabitRow::class, HabitLogRow::class, SessionRow::class, ProgressRow::class, SettingsRow::class, TimerRow::class, RevisionRow::class, DiaryRow::class, DiaryDraftRow::class, AssetAccountRow::class, AssetSnapshotRow::class, WishRow::class, JobOpportunityRow::class, AutoApplyRecordRow::class, AutoApplySettingsRow::class, MusicTrackRow::class, MusicListenRow::class, MusicPlaylistRow::class], version = 10, exportSchema = false)
 internal abstract class FocusDatabase : RoomDatabase() {
     abstract fun dao(): FocusDao
 
@@ -160,6 +170,13 @@ internal abstract class FocusDatabase : RoomDatabase() {
         val MIGRATION_8_9 = object : Migration(8, 9) {
             override fun migrate(db: SupportSQLiteDatabase) {
                 db.execSQL("CREATE TABLE IF NOT EXISTS `music_playlists` (`id` TEXT NOT NULL, `payload` TEXT NOT NULL, `position` INTEGER NOT NULL, PRIMARY KEY(`id`))")
+            }
+        }
+        /** v9 → v10 只新增习惯与每日打卡表，旧专注、待办和本机内容原样保留。 */
+        val MIGRATION_9_10 = object : Migration(9, 10) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("CREATE TABLE IF NOT EXISTS `habits` (`id` TEXT NOT NULL, `payload` TEXT NOT NULL, `position` INTEGER NOT NULL, PRIMARY KEY(`id`))")
+                db.execSQL("CREATE TABLE IF NOT EXISTS `habit_logs` (`id` TEXT NOT NULL, `payload` TEXT NOT NULL, `position` INTEGER NOT NULL, PRIMARY KEY(`id`))")
             }
         }
     }

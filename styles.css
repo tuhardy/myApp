@@ -521,6 +521,93 @@ h3 { font-size: 13px; font-weight: 600; margin: 0; }
 .todo-editor-actions button { min-height: 48px; max-width: 100%; overflow-wrap: anywhere; }
 @media (max-width: 360px) { #todo-sheet-body { padding-left: 14px; padding-right: 14px; } .todo-sheet-heading { padding-inline: 8px; } .task-tabs button { font-size: 11px; } }
 @media (max-height: 420px) { #todo-sheet { border-radius: 12px 12px 0 0; } .todo-sheet-heading { padding-block: 3px; } .todo-draft-note { padding-top: 5px; padding-bottom: max(5px, env(safe-area-inset-bottom)); } }
+/* 习惯沿用待办的小路语言：七天是一串节奏点，而不是惩罚性的断签面板。 */
+.task-section-switch { margin: 8px 0 12px; padding: 3px; }
+.task-section-switch button { min-height: var(--touch-target); }
+#todo-view, #habit-view { min-width: 0; }
+.habit-day-heading { display: flex; align-items: flex-end; justify-content: space-between; gap: 12px; margin-top: 20px; }
+.habit-day-heading .overline { margin-bottom: 4px; }
+.habit-day-heading h3 { margin: 0; font-size: 18px; font-weight: 600; letter-spacing: -.3px; }
+.habit-day-count { flex-shrink: 0; padding-bottom: 2px; color: var(--accent-dark); font-family: var(--numeral); font-size: 19px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.habit-day-note { margin: 8px 0 14px; color: var(--muted); font-size: 12px; line-height: 1.8; }
+.habit-list { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+.habit-card { min-width: 0; padding: 12px 10px 11px; border: 1px solid var(--line); border-radius: 16px; background: var(--white); transition: border-color .18s, background .18s; }
+.habit-card.done { border-color: #e8c4b5; background: #fffaf6; }
+.habit-main { display: grid; grid-template-columns: var(--touch-target) minmax(0, 1fr) var(--touch-target); align-items: center; gap: 8px; min-width: 0; }
+.habit-check { position: relative; display: grid; place-items: center; width: var(--touch-target); height: var(--touch-target); min-width: var(--touch-target); padding: 0; border-radius: 50%; color: var(--white); }
+.habit-check::before { content: ""; position: absolute; width: 28px; height: 28px; border: 1.5px solid #a6a6a6; border-radius: 50%; background: var(--white); transition: background .18s, border-color .18s, transform .18s; }
+.habit-check:hover::before { border-color: var(--accent); background: var(--accent-soft); }
+.habit-check[aria-pressed="true"]::before { border-color: var(--accent); background: var(--accent); }
+.habit-check[aria-pressed="true"]:hover::before { background: var(--accent-dark); }
+.habit-check:active::before { transform: scale(.9); }
+.habit-check .icon { position: relative; width: 17px; height: 17px; stroke-width: 2.2; }
+.habit-copy { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.habit-title { font-size: 15px; font-weight: 600; line-height: 1.6; overflow-wrap: anywhere; }
+.habit-meta { color: var(--muted); font-size: 11px; line-height: 1.6; overflow-wrap: anywhere; }
+.habit-record-button { width: var(--touch-target); min-width: var(--touch-target); padding: 0; color: var(--accent-dark); font-size: 11px; border-radius: 10px; }
+.habit-record-button:hover { background: var(--accent-soft); }
+.habit-week-trail { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 4px; margin-top: 10px; padding: 10px 3px 0; border-top: 1px solid var(--divider-soft); }
+.habit-week-day { display: flex; flex-direction: column; align-items: center; gap: 5px; min-width: 0; color: var(--muted); }
+.habit-week-day > small { font-size: 10px; line-height: 1.2; }
+.habit-trail-dot { display: grid; place-items: center; width: 18px; height: 18px; border: 1px solid transparent; border-radius: 50%; color: var(--white); font-size: 10px; line-height: 1; }
+.habit-week-day.scheduled .habit-trail-dot { border-color: #d2d2d2; background: var(--white); }
+.habit-week-day.done .habit-trail-dot { border-color: var(--accent); background: var(--accent); }
+.habit-week-day.today > small { color: var(--accent-dark); font-weight: 650; }
+.habit-week-day.today .habit-trail-dot { box-shadow: 0 0 0 2px var(--white), 0 0 0 3px var(--accent); }
+.habit-review-entry { display: flex; align-items: center; gap: 12px; width: 100%; margin-top: 18px; padding: 14px 2px; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); text-align: left; }
+.habit-review-entry:hover { background: var(--accent-soft); }
+.habit-review-entry > span { display: flex; flex: 1; flex-direction: column; gap: 4px; min-width: 0; }
+.habit-review-entry strong { font-size: 13px; font-weight: 600; }
+.habit-review-entry small { color: var(--muted); font-size: 11px; overflow-wrap: anywhere; }
+.habit-review-entry .icon { width: 16px; color: var(--muted); }
+#habit-view > .data-note { margin-top: 14px; text-align: center; }
+.habit-review { min-width: 0; padding-bottom: max(12px, env(safe-area-inset-bottom)); }
+.habit-review-picker { width: 100%; min-height: var(--touch-target); margin-top: 2px; padding: 8px 30px 8px 0; border: 0; border-bottom: 1px solid var(--line); border-radius: 0; background: transparent; color: var(--ink); font-size: 16px; font-weight: 600; }
+.habit-month-nav { display: grid; grid-template-columns: var(--touch-target) minmax(0, 1fr) var(--touch-target); align-items: center; gap: 6px; margin-top: 8px; }
+.habit-month-nav .icon-button { border: 0; border-radius: 10px; }
+.habit-month-nav .icon-button:hover:not(:disabled) { background: var(--accent-soft); }
+.habit-month-label { display: flex; align-items: center; justify-content: center; gap: 4px; min-width: 0; min-height: var(--touch-target); padding: 8px 4px; border-radius: 10px; font-size: 15px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.habit-month-label:hover { background: var(--accent-soft); }
+.habit-month-label > span { min-width: 0; overflow-wrap: anywhere; }
+.habit-month-label .icon { width: 13px; height: 13px; color: var(--muted); transform: rotate(90deg); }
+.habit-review-summary { margin: 8px 2px 0; color: var(--muted); font-size: 12px; }
+.habit-rhythm { display: grid; grid-template-columns: repeat(var(--habit-days, 31), minmax(0, 1fr)); align-items: stretch; gap: 2px; min-height: 66px; padding: 10px 1px 13px; border-bottom: 1px solid var(--line); border-radius: 6px; cursor: pointer; touch-action: pan-y; user-select: none; }
+.habit-rhythm:focus-visible { outline: 3px solid var(--accent-dark); outline-offset: 3px; }
+.habit-rhythm-tick { position: relative; display: block; min-width: 0; height: 42px; }
+.habit-rhythm-tick::before { content: ""; position: absolute; top: 50%; left: 50%; width: 3px; height: 5px; border-radius: 3px; background: #e8e8e8; transform: translate(-50%, -50%); transition: height .15s, background .15s; }
+.habit-rhythm-tick.scheduled::before { width: 4px; height: 16px; background: #cfcfcf; }
+.habit-rhythm-tick.future.scheduled::before { background: #e2e2e2; }
+.habit-rhythm-tick.done::before { width: 5px; height: 29px; background: var(--accent); }
+.habit-rhythm-tick.today:not(.done)::before { background: var(--accent-soft); box-shadow: 0 0 0 1px var(--accent); }
+.habit-rhythm-tick.selected::after { content: ""; position: absolute; bottom: 0; left: 50%; width: 10px; height: 2px; border-radius: 2px; background: var(--ink); transform: translateX(-50%); }
+.habit-rhythm-scale { position: relative; height: 18px; margin-top: 5px; color: var(--muted); font-size: 10px; font-variant-numeric: tabular-nums; }
+.habit-rhythm-scale span { position: absolute; white-space: nowrap; transform: translateX(-50%); }
+.habit-rhythm-scale span.first { transform: none; }
+.habit-day-detail { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-width: 0; margin-top: 12px; padding: 10px 1px 4px; }
+.habit-detail-date { min-width: 0; font-size: 13px; font-weight: 600; overflow-wrap: anywhere; }
+.habit-day-status { display: inline-flex; flex-shrink: 0; align-items: center; gap: 6px; color: var(--muted); font-size: 12px; }
+.habit-day-status::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: #bdbdbd; }
+.habit-day-status.done { color: var(--accent-dark); }
+.habit-day-status.done::before { background: var(--accent); }
+.habit-current-month { display: block; margin: 12px auto 0; color: var(--accent-dark); font-size: 12px; }
+.habit-picker-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.habit-picker-toolbar button { min-height: var(--touch-target); padding: 6px 0; font-size: 12px; }
+.habit-picker-toolbar button:first-child { color: var(--muted); }
+.habit-picker-toolbar button:last-child { color: var(--accent-dark); }
+.habit-year-select { width: 100%; min-height: var(--touch-target); margin: 4px 0 14px; padding: 8px 12px; border: 1px solid var(--line); border-radius: 11px; background: var(--white); color: var(--ink); font-size: 14px; }
+.habit-month-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
+.habit-month-choice { position: relative; min-width: 0; min-height: 58px; padding: 8px 4px 14px; border: 1px solid var(--line); border-radius: 11px; background: var(--white); font-size: 14px; }
+.habit-month-choice:hover:not(:disabled) { border-color: var(--accent); background: var(--accent-soft); }
+.habit-month-choice.selected, .habit-month-choice[aria-pressed="true"] { border-color: var(--accent); background: var(--accent-soft); color: var(--accent-dark); font-weight: 600; }
+.habit-month-choice:disabled { border-style: dashed; color: var(--muted); background: var(--surface); }
+.habit-month-record-dot { position: absolute; bottom: 7px; left: calc(50% - 2px); width: 4px; height: 4px; border-radius: 50%; background: var(--accent); }
+.habit-month-picker-hint { margin: 12px 0 0; color: var(--muted); font-size: 11px; text-align: center; }
+.habit-frequency { margin-top: 8px; }
+.habit-frequency button { min-height: var(--touch-target); }
+.habit-weekday-choices { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; margin: 12px 0 4px; }
+.habit-weekday { min-width: 0; min-height: var(--touch-target); padding: 8px; border: 1px solid var(--line); border-radius: 10px; color: var(--muted); }
+.habit-weekday.selected, .habit-weekday[aria-pressed="true"] { border-color: var(--accent); background: var(--accent-soft); color: var(--accent-dark); font-weight: 600; }
+.habit-editor-note { margin-top: 12px; line-height: 1.8; }
 .empty-state { text-align: center; font-size: 12px; padding: 35px 16px; color: var(--muted); line-height: 1.8; }
 .permission-note { font-size: 11px; color: var(--muted); display: flex; align-items: center; gap: 5px; padding: 10px 8px; background: var(--surface); border-radius: 10px; }
 .permission-note .icon { width: 14px; height: 14px; }
@@ -942,6 +1029,7 @@ dialog::backdrop { background: #29292960; backdrop-filter: blur(4px); }
 .modal-header { display: flex; align-items: center; justify-content: space-between; margin-bottom: 10px; }
 .close-button { width: var(--touch-target); height: var(--touch-target); flex-shrink: 0; font-size: 24px; color: var(--muted); }
 dialog h2 { font-size: 22px; margin-bottom: 17px; }
+#modal-title[tabindex="-1"]:focus { outline: none; }
 .modal-copy { font-size: 12px; line-height: 1.9; color: var(--muted); }
 .modal-copy p { margin: 0 0 12px; }
 .modal-copy ul { padding-left: 20px; }

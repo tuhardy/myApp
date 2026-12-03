@@ -128,24 +128,37 @@
             </footer>
           </section>
           <section class="page" id="page-tasks" aria-labelledby="tasks-heading" hidden>
-            <header class="page-header todo-page-header"><div class="todo-title-group"><h2 id="tasks-heading">待办<span class="heading-dot">.</span></h2><button id="task-help" type="button" aria-haspopup="dialog" aria-controls="modal">使用指南</button></div><button class="icon-button green" id="add-task" type="button" aria-label="新增待办" aria-haspopup="dialog" aria-controls="todo-sheet"><svg class="icon"><use href="#i-plus"/></svg></button></header>
-            <div class="task-tabs" aria-label="待办筛选"><button class="selected" type="button" data-filter="pending" aria-pressed="true">待完成 <span id="pending-count">0</span></button><button type="button" data-filter="done" aria-pressed="false">已完成 <span id="done-count">0</span></button><button type="button" data-filter="archived" aria-pressed="false">放下的 <span id="archived-count">0</span></button></div>
-            <label id="task-search-wrap" hidden><span class="sr-only">搜索已完成的事·全部时间</span><input id="task-search" type="search" placeholder="搜索已完成的事·全部时间" aria-label="搜索已完成的事·全部时间" autocomplete="off"></label>
-            <div id="task-history-controls" hidden>
-              <div id="task-month-nav" aria-label="完成记录月份">
-                <button id="task-month-prev" class="icon-button back-button" type="button" aria-label="上一月"><svg class="icon" aria-hidden="true"><use href="#i-arrow"/></svg></button>
-                <button id="task-month-picker" type="button" aria-haspopup="dialog" aria-controls="modal"><span id="task-month-label">本月</span><svg class="icon" aria-hidden="true"><use href="#i-arrow"/></svg></button>
-                <button id="task-month-next" class="icon-button" type="button" aria-label="下一月"><svg class="icon" aria-hidden="true"><use href="#i-arrow"/></svg></button>
-                <button id="task-month-current" type="button">回到本月</button>
+            <header class="page-header todo-page-header"><div class="todo-title-group"><h2 id="tasks-heading"><span id="tasks-heading-label">待办</span><span class="heading-dot">.</span></h2><button id="task-help" type="button" aria-haspopup="dialog" aria-controls="modal">使用指南</button></div><button class="icon-button green" id="add-task" type="button" aria-label="新增待办" aria-haspopup="dialog" aria-controls="todo-sheet"><svg class="icon"><use href="#i-plus"/></svg></button></header>
+            <div class="task-section-switch segmented" role="group" aria-label="待办与习惯"><button id="show-todos" type="button" data-task-section="todos" class="selected" aria-pressed="true">待办</button><button id="show-habits" type="button" data-task-section="habits" aria-pressed="false">习惯</button></div>
+            <div id="todo-view">
+              <div class="task-tabs" aria-label="待办筛选"><button class="selected" type="button" data-filter="pending" aria-pressed="true">待完成 <span id="pending-count">0</span></button><button type="button" data-filter="done" aria-pressed="false">已完成 <span id="done-count">0</span></button><button type="button" data-filter="archived" aria-pressed="false">放下的 <span id="archived-count">0</span></button></div>
+              <label id="task-search-wrap" hidden><span class="sr-only">搜索已完成的事·全部时间</span><input id="task-search" type="search" placeholder="搜索已完成的事·全部时间" aria-label="搜索已完成的事·全部时间" autocomplete="off"></label>
+              <div id="task-history-controls" hidden>
+                <div id="task-month-nav" aria-label="完成记录月份">
+                  <button id="task-month-prev" class="icon-button back-button" type="button" aria-label="上一月"><svg class="icon" aria-hidden="true"><use href="#i-arrow"/></svg></button>
+                  <button id="task-month-picker" type="button" aria-haspopup="dialog" aria-controls="modal"><span id="task-month-label">本月</span><svg class="icon" aria-hidden="true"><use href="#i-arrow"/></svg></button>
+                  <button id="task-month-next" class="icon-button" type="button" aria-label="下一月"><svg class="icon" aria-hidden="true"><use href="#i-arrow"/></svg></button>
+                  <button id="task-month-current" type="button">回到本月</button>
+                </div>
+                <p id="task-history-summary" role="status"></p>
+                <button id="task-undated" type="button" hidden>时间未记录</button>
+                <button id="task-known-history" type="button" hidden>返回按月查看</button>
               </div>
-              <p id="task-history-summary" role="status"></p>
-              <button id="task-undated" type="button" hidden>时间未记录</button>
-              <button id="task-known-history" type="button" hidden>返回按月查看</button>
+              <div class="section-heading todo-list-heading" id="task-list-intro"><h3 id="task-list-heading">留给现在的事</h3><small>小步前进，也很好</small></div>
+              <div id="task-list" class="task-list" aria-label="待办列表"><div class="empty-state"><strong>给想做的事，留个位置</strong><p>添加一件小事，从眼前的一步开始。</p></div></div>
+              <div id="task-history-footer" hidden><button id="task-history-more" type="button">查看更多</button><p id="task-history-count"></p></div>
+              <button class="add-task-inline" id="add-task-inline" type="button" aria-haspopup="dialog" aria-controls="todo-sheet"><svg class="icon"><use href="#i-plus"/></svg>添加一个小目标</button>
             </div>
-            <div class="section-heading todo-list-heading" id="task-list-intro"><h3 id="task-list-heading">留给现在的事</h3><small>小步前进，也很好</small></div>
-            <div id="task-list" class="task-list" aria-label="待办列表"><div class="empty-state"><strong>给想做的事，留个位置</strong><p>添加一件小事，从眼前的一步开始。</p></div></div>
-            <div id="task-history-footer" hidden><button id="task-history-more" type="button">查看更多</button><p id="task-history-count"></p></div>
-            <button class="add-task-inline" id="add-task-inline" type="button" aria-haspopup="dialog" aria-controls="todo-sheet"><svg class="icon"><use href="#i-plus"/></svg>添加一个小目标</button>
+            <div id="habit-view" hidden>
+              <section class="habit-today" aria-labelledby="habit-today-heading">
+                <div class="habit-day-heading"><div><p class="overline" id="habit-date">今天</p><h3 id="habit-today-heading">今天的节奏</h3></div><span class="habit-day-count" id="habit-day-count">0 / 0</span></div>
+                <p class="habit-day-note" id="habit-day-note">只列出今天安排的习惯，按自己的节奏来。</p>
+                <div id="habit-list" class="habit-list" role="list" aria-label="今日习惯"></div>
+                <button class="add-task-inline" id="add-habit-inline" type="button" aria-haspopup="dialog" aria-controls="modal"><svg class="icon"><use href="#i-plus"/></svg>添加一个习惯</button>
+              </section>
+              <button class="habit-review-entry" id="open-habit-review" type="button" aria-haspopup="dialog" aria-controls="modal"><span><strong>月度记录</strong><small>选择一个习惯，看看这个月留下的足迹</small></span><svg class="icon" aria-hidden="true"><use href="#i-arrow"/></svg></button>
+              <p class="data-note">示例习惯仅驻留内存 · 刷新后重置</p>
+            </div>
           </section>
           <section class="page" id="page-diary" aria-labelledby="diary-heading" hidden>
             <div id="diary-home">

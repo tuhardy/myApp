@@ -39,8 +39,12 @@
   const MODE_NAMES = { focus: "专注", short: "短休息", long: "长休息" };
   const TIMING_NAMES = { countdown: "倒计时", countup: "正计时" };
   const timer = new Timer();
+  const habitSeed = FocusModel.initialHabitBook();
   const state = {
-    tasks: initialTasks(), filter: "pending", period: "today", usageChartSelection: null, goal: UI.initialGoalMinutes,
+    tasks: initialTasks(), filter: "pending", taskSection: "todos", period: "today", usageChartSelection: null, goal: UI.initialGoalMinutes,
+    habits: habitSeed.habits, habitLogs: habitSeed.logs, habitReviewId: habitSeed.habits[0]?.id || null,
+    habitReviewMonth: localDateKey(new Date()).slice(0, 7), habitReviewDate: localDateKey(new Date()),
+    habitReviewPickerOpen: false, habitReviewPickerYear: new Date().getFullYear(), nextHabitId: 1,
     taskDrafts: new Map(), taskEditorId: null, taskEditorReturn: null, lastTaskCategory: "", taskExpanded: new Set(), taskSearch: "",
     historyMonth: localDateKey(new Date()).slice(0, 7), historyUndated: false, historyViews: new Map(),
     finishingTasks: new Map(), taskUndo: [],
@@ -176,7 +180,7 @@
       if (active) button.setAttribute("aria-current", "page");
       else button.removeAttribute("aria-current");
     });
-    $("phone-content").scrollTop = safePage === "tasks" && state.filter === "done" ? taskHistoryView().scrollTop : 0;
+    $("phone-content").scrollTop = safePage === "tasks" && state.taskSection === "todos" && state.filter === "done" ? taskHistoryView().scrollTop : 0;
     if (updateHash && location.hash !== `#${safePage}`) location.hash = safePage;
     renderJobEntry();
     renderMusic();
@@ -2819,7 +2823,7 @@
   }
 
   function rememberTaskHistoryPosition() {
-    if (state.filter === "done" && !$("page-tasks").hidden) taskHistoryView().scrollTop = $("phone-content").scrollTop;
+    if (state.taskSection === "todos" && state.filter === "done" && !$("page-tasks").hidden) taskHistoryView().scrollTop = $("phone-content").scrollTop;
   }
 
   function changeTaskHistory(action) {
@@ -2910,7 +2914,346 @@
     $("task-history-count").textContent = `已显示 ${result.shown} / ${result.total} 件`;
   }
 
+  function buildHabitCard(habit, now) {
+    const today = localDateKey(now);
+    const done = FocusModel.habitChecked(state.habitLogs, habit.id, today);
+    const card = element("article", `habit-card${done ? " done" : ""}`);
+    card.dataset.habitId = habit.id;
+    card.setAttribute("role", "listitem");
+    const main = element("div", "habit-main");
+    const check = taskButton("", "habit-check", () => {
+      const next = !FocusModel.habitChecked(state.habitLogs, habit.id, localDateKey(new Date()));
+      try { state.habitLogs = FocusModel.setHabitCheckin(habit, state.habitLogs, new Date(), next); }
+      catch (error) { return toast(error.message); }
+      renderHabits();
+      toast(next ? `已记下今天的「${habit.title}」。` : `已撤销今天的「${habit.title}」。`);
+      $("habit-list").querySelector(`[data-habit-check="${habit.id}"]`)?.focus({ preventScroll: true });
+    });
+    check.dataset.habitCheck = habit.id;
+    check.setAttribute("aria-pressed", String(done));
+    check.setAttribute("aria-label", `${done ? "撤销今日打卡" : "完成今日习惯"}：${habit.title}`);
+    if (done) check.append(icon("check"));
+    const copy = element("div", "habit-copy");
+    copy.append(element("strong", "habit-title", habit.title), element("small", "habit-meta", `${habit.category} · ${FocusModel.habitFrequency(habit)}`));
+    const record = taskButton("记录", "habit-record-button", () => openHabitReview(habit.id));
+    record.setAttribute("aria-label", `查看${habit.title}的月度记录`);
+    main.append(check, copy, record);
+    const week = FocusModel.habitWeek(habit, state.habitLogs, now);
+    const trail = element("div", "habit-week-trail");
+    trail.setAttribute("role", "img");
+    trail.setAttribute("aria-label", `最近七天：${week.map(day => `周${day.label}${day.done ? "已打卡" : day.scheduled ? "未打卡" : "无安排"}`).join("，")}`);
+    week.forEach(day => {
+      const item = element("span", `habit-week-day${day.scheduled ? " scheduled" : ""}${day.done ? " done" : ""}${day.today ? " today" : ""}`);
+      item.setAttribute("aria-hidden", "true");
+      item.append(element("small", "", day.today ? "今" : day.label), element("span", "habit-trail-dot", day.done ? "✓" : ""));
+      trail.append(item);
+    });
+    card.append(main, trail);
+    return card;
+  }
+
+  function renderHabits() {
+    const now = new Date();
+    const today = localDateKey(now);
+    const scheduled = state.habits.filter(habit => FocusModel.isHabitScheduled(habit, now));
+    const summary = FocusModel.habitDaySummary(state.habits, state.habitLogs, now);
+    $("habit-date").textContent = `${now.getMonth() + 1}月${now.getDate()}日 · 星期${FocusModel.HABIT_WEEKDAYS[(now.getDay() + 6) % 7]}`;
+    $("habit-day-count").textContent = `${summary.completed} / ${summary.total}`;
+    $("habit-day-count").setAttribute("aria-label", `今天已打卡 ${summary.completed} 项，共 ${summary.total} 项`);
+    $("habit-day-note").textContent = !summary.total ? "今天没有安排，给自己留一点空白。"
+      : summary.completed === summary.total ? "今天的安排都记下了，剩下的时间留给自己。"
+      : "只列出今天安排的习惯，按自己的节奏来。";
+    $("habit-list").replaceChildren(...scheduled.map(habit => buildHabitCard(habit, now)));
+    if (!scheduled.length) {
+      const empty = element("div", "empty-state");
+      empty.append(element("strong", "", "今天没有习惯安排"), element("p", "", "可以新建一个习惯，或留一点时间给自己。"));
+      $("habit-list").append(empty);
+    }
+    $("add-habit-inline").hidden = scheduled.length > 0;
+    $("open-habit-review").disabled = !state.habits.length;
+    if (today.slice(0, 7) !== state.habitReviewMonth && !$("modal").open) state.habitReviewMonth = today.slice(0, 7);
+  }
+
+  function openHabitReview(id) {
+    if (!state.habits.length) return toast("先添加一个习惯，之后就能在这里回看记录。");
+    if (state.habits.some(habit => habit.id === id)) state.habitReviewId = id;
+    if (!state.habits.some(habit => habit.id === state.habitReviewId)) state.habitReviewId = state.habits[0].id;
+    const now = new Date();
+    state.habitReviewMonth = localDateKey(now).slice(0, 7);
+    state.habitReviewDate = localDateKey(now);
+    state.habitReviewPickerOpen = false;
+    const content = element("div", "habit-review");
+    function chooseMonth(month, date = "", focusAction = "month-picker") {
+      const [year, number] = month.split("-").map(Number);
+      const selectedDay = date ? Number(date.slice(-2)) : Number(state.habitReviewDate.slice(-2)) || 1;
+      const lastDay = new Date(year, number, 0).getDate();
+      state.habitReviewMonth = month;
+      state.habitReviewDate = date && date.startsWith(month) ? date : `${month}-${String(Math.min(selectedDay, lastDay)).padStart(2, "0")}`;
+      state.habitReviewPickerOpen = false;
+      draw(focusAction);
+    }
+    function drawMonthPicker(habit, focusAction = "") {
+      const now = new Date();
+      const currentYear = now.getFullYear();
+      const currentMonth = localDateKey(now).slice(0, 7);
+      const years = [...state.habits.map(item => item.createdAt), ...state.habitLogs.map(item => item.date)]
+        .map(value => Number(String(value || "").slice(0, 4)))
+        .filter(year => Number.isInteger(year) && year >= UI.minYear && year <= currentYear);
+      const firstYear = Math.min(currentYear, ...years);
+      const choices = Array.from({ length: currentYear - firstYear + 1 }, (_, index) => currentYear - index);
+      if (!choices.includes(state.habitReviewPickerYear)) state.habitReviewPickerYear = currentYear;
+      $("modal-title").textContent = "选择月份";
+      content.replaceChildren();
+      const toolbar = element("div", "habit-picker-toolbar");
+      const back = taskButton("返回记录", "text-button", () => { state.habitReviewPickerOpen = false; draw("month-picker"); });
+      back.dataset.habitReviewAction = "back";
+      const current = taskButton("回到本月", "text-button", () => chooseMonth(currentMonth, localDateKey(now)));
+      current.dataset.habitReviewAction = "current";
+      toolbar.append(back, current);
+      const yearSelect = element("select", "habit-year-select");
+      yearSelect.dataset.habitReviewAction = "year";
+      yearSelect.setAttribute("aria-label", "选择年份");
+      choices.forEach(year => yearSelect.append(element("option", "", `${year} 年`)));
+      choices.forEach((year, index) => { yearSelect.options[index].value = String(year); });
+      yearSelect.value = String(state.habitReviewPickerYear);
+      yearSelect.addEventListener("change", () => {
+        state.habitReviewPickerYear = Number(yearSelect.value);
+        drawMonthPicker(habit, "year");
+      });
+      const grid = element("div", "habit-month-grid");
+      grid.id = "habit-month-grid";
+      grid.setAttribute("role", "group");
+      grid.setAttribute("aria-label", `${state.habitReviewPickerYear}年月份`);
+      const logs = state.habitLogs.filter(log => log.habitId === habit.id);
+      for (let month = 1; month <= 12; month += 1) {
+        const key = `${state.habitReviewPickerYear}-${String(month).padStart(2, "0")}`;
+        const count = new Set(logs.filter(log => log.date?.startsWith(key)).map(log => log.date)).size;
+        const future = key > currentMonth;
+        const button = taskButton("", `habit-month-choice${key === state.habitReviewMonth ? " selected" : ""}`, () => chooseMonth(key));
+        button.dataset.habitMonth = key;
+        button.dataset.habitReviewAction = `month-${key}`;
+        button.disabled = future;
+        button.setAttribute("aria-pressed", String(key === state.habitReviewMonth));
+        button.setAttribute("aria-label", `${state.habitReviewPickerYear}年${month}月，${future ? "尚未到来" : count ? `打卡${count}天` : "没有打卡记录"}`);
+        button.append(element("span", "", `${month}月`));
+        if (count) button.append(element("i", "habit-month-record-dot"));
+        grid.append(button);
+      }
+      content.append(toolbar, yearSelect, grid, element("p", "habit-month-picker-hint", "小圆点表示这个月有打卡记录"));
+      if (focusAction) content.querySelector(`[data-habit-review-action="${focusAction}"]`)?.focus({ preventScroll: true });
+      else $("modal-title").focus({ preventScroll: true });
+    }
+    const draw = (focusAction = "") => {
+      const habit = state.habits.find(item => item.id === state.habitReviewId) || state.habits[0];
+      state.habitReviewId = habit.id;
+      if (state.habitReviewPickerOpen) { drawMonthPicker(habit, focusAction); return; }
+      $("modal-title").textContent = "月度记录";
+      const now = new Date();
+      const currentMonth = localDateKey(now).slice(0, 7);
+      const result = FocusModel.habitMonth(habit, state.habitLogs, state.habitReviewMonth, now);
+      const days = result.cells.filter(Boolean);
+      if (!days.some(day => day.date === state.habitReviewDate)) state.habitReviewDate = days[0].date;
+      content.replaceChildren();
+      const picker = element("select", "habit-review-picker");
+      picker.dataset.habitReviewAction = "picker";
+      picker.setAttribute("aria-label", "选择要查看的习惯");
+      state.habits.forEach(item => picker.append(element("option", "", item.title)));
+      state.habits.forEach((item, index) => { picker.options[index].value = item.id; });
+      picker.value = habit.id;
+      picker.addEventListener("change", () => { state.habitReviewId = picker.value; draw("picker"); });
+      const navigation = element("div", "habit-month-nav");
+      const shift = offset => {
+        const [year, month] = state.habitReviewMonth.split("-").map(Number);
+        const nextMonth = localDateKey(new Date(year, month - 1 + offset, 1)).slice(0, 7);
+        chooseMonth(nextMonth, "", offset < 0 ? "previous" : "next");
+      };
+      const previous = taskButton("", "icon-button back-button", () => shift(-1));
+      previous.append(icon("arrow"));
+      previous.dataset.habitReviewAction = "previous";
+      previous.setAttribute("aria-label", "上一月");
+      previous.disabled = state.habitReviewMonth <= `${UI.minYear}-01`;
+      const [year, month] = state.habitReviewMonth.split("-").map(Number);
+      const label = taskButton("", "habit-month-label", () => {
+        state.habitReviewPickerYear = year;
+        state.habitReviewPickerOpen = true;
+        draw();
+      });
+      label.dataset.habitReviewAction = "month-picker";
+      label.setAttribute("aria-label", `选择年月，当前为${year}年${month}月`);
+      label.setAttribute("aria-expanded", "false");
+      label.append(element("span", "", `${year} 年 ${month} 月`), icon("arrow"));
+      const next = taskButton("", "icon-button", () => shift(1));
+      next.append(icon("arrow"));
+      next.dataset.habitReviewAction = "next";
+      next.setAttribute("aria-label", "下一月");
+      next.disabled = state.habitReviewMonth >= currentMonth;
+      navigation.append(previous, label, next);
+      const summary = element("p", "habit-review-summary", `${FocusModel.habitFrequency(habit)} · 本月打卡 ${result.completed} 天`);
+      const rhythm = element("div", "habit-rhythm");
+      rhythm.style.setProperty("--habit-days", days.length);
+      rhythm.tabIndex = 0;
+      rhythm.setAttribute("role", "slider");
+      rhythm.setAttribute("aria-label", `${habit.title}，${year}年${month}月日期`);
+      rhythm.setAttribute("aria-orientation", "horizontal");
+      rhythm.setAttribute("aria-valuemin", "1");
+      rhythm.setAttribute("aria-valuemax", String(days.length));
+      const ticks = days.map(day => {
+        const tick = element("span", `habit-rhythm-tick${day.scheduled ? " scheduled" : ""}${day.done ? " done" : ""}${day.today ? " today" : ""}${day.future ? " future" : ""}`);
+        tick.setAttribute("aria-hidden", "true");
+        rhythm.append(tick);
+        return tick;
+      });
+      const scale = element("div", "habit-rhythm-scale");
+      scale.setAttribute("aria-hidden", "true");
+      [1, 7, 14, 21, 28].filter(day => day <= days.length).forEach((day, index) => {
+        const tickLabel = element("span", index === 0 ? "first" : "", `${day}日`);
+        tickLabel.style.left = index === 0 ? "0" : `${(day - .5) / days.length * 100}%`;
+        scale.append(tickLabel);
+      });
+      const detail = element("div", "habit-day-detail");
+      detail.setAttribute("aria-live", "polite");
+      detail.setAttribute("aria-atomic", "true");
+      const detailDate = element("strong", "habit-detail-date");
+      const detailStatus = element("span", "habit-day-status");
+      detail.append(detailDate, detailStatus);
+      const updateDay = date => {
+        const selected = days.find(day => day.date === date);
+        if (!selected) return;
+        state.habitReviewDate = date;
+        const selectedDate = new Date(year, month - 1, selected.day);
+        const weekday = FocusModel.HABIT_WEEKDAYS[(selectedDate.getDay() + 6) % 7];
+        ticks.forEach((tick, index) => tick.classList.toggle("selected", days[index].date === date));
+        rhythm.setAttribute("aria-valuenow", String(selected.day));
+        rhythm.setAttribute("aria-valuetext", `${month}月${selected.day}日，星期${weekday}，${selected.done ? "已打卡" : selected.future ? "尚未到来" : selected.scheduled ? "没有打卡" : "没有安排"}`);
+        detailDate.textContent = `${month}月${selected.day}日 · 星期${weekday}`;
+        detailStatus.textContent = selected.done ? "已打卡" : selected.future ? "尚未到来" : !selected.scheduled ? "没有安排" : selected.today ? "今天还未打卡" : "这一天没有打卡";
+        detailStatus.className = `habit-day-status${selected.done ? " done" : ""}`;
+      };
+      const pickPointer = event => {
+        const bounds = rhythm.getBoundingClientRect();
+        if (!bounds.width) return;
+        const ratio = Math.min(1, Math.max(0, (event.clientX - bounds.left) / bounds.width));
+        updateDay(days[Math.min(days.length - 1, Math.floor(ratio * days.length))].date);
+      };
+      rhythm.addEventListener("pointerdown", event => {
+        event.preventDefault();
+        rhythm.focus({ preventScroll: true });
+        rhythm.setPointerCapture(event.pointerId);
+        pickPointer(event);
+      });
+      rhythm.addEventListener("pointermove", event => { if (rhythm.hasPointerCapture(event.pointerId)) pickPointer(event); });
+      rhythm.addEventListener("keydown", event => {
+        const current = days.findIndex(day => day.date === state.habitReviewDate);
+        const moves = { ArrowLeft: -1, ArrowDown: -1, ArrowRight: 1, ArrowUp: 1, PageUp: -7, PageDown: 7 };
+        if (!(event.key in moves) && !["Home", "End"].includes(event.key)) return;
+        event.preventDefault();
+        const index = event.key === "Home" ? 0 : event.key === "End" ? days.length - 1 : Math.max(0, Math.min(days.length - 1, current + moves[event.key]));
+        updateDay(days[index].date);
+      });
+      content.append(picker, navigation, summary, rhythm, scale, detail);
+      if (state.habitReviewMonth !== currentMonth) {
+        const current = taskButton("回到本月", "text-button habit-current-month", () => chooseMonth(currentMonth, localDateKey(new Date())));
+        current.dataset.habitReviewAction = "current";
+        content.append(current);
+      }
+      updateDay(state.habitReviewDate);
+      if (focusAction) content.querySelector(`[data-habit-review-action="${focusAction}"]`)?.focus({ preventScroll: true });
+    };
+    draw();
+    showModal("月度记录", content, "focus-item-sheet");
+    $("modal-title").tabIndex = -1;
+    $("modal-title").focus({ preventScroll: true });
+  }
+
+  function habitEditor() {
+    const form = element("form", "habit-editor");
+    form.noValidate = true;
+    const validation = formError();
+    form.append(validation);
+    const title = field(form, "习惯名称", "title", "", { maxLength: LIMITS.maxTaskTitle });
+    title.parentElement.classList.add("focus-title-field");
+    title.placeholder = "例如：阅读几页书";
+    const category = field(form, "分类", "category", CATEGORIES[0], { choices: CATEGORIES });
+    const draft = { frequency: "daily", weekdays: [(new Date().getDay() + 6) % 7] };
+    form.append(element("p", "focus-field-label", "重复方式"));
+    const frequencies = element("div", "segmented habit-frequency");
+    frequencies.setAttribute("role", "group");
+    frequencies.setAttribute("aria-label", "重复方式");
+    const weekdayGroup = element("div", "habit-weekday-choices");
+    weekdayGroup.setAttribute("role", "group");
+    weekdayGroup.setAttribute("aria-label", "选择每周的安排日");
+    const sync = () => {
+      frequencies.querySelectorAll("button").forEach(button => {
+        const selected = button.dataset.habitFrequency === draft.frequency;
+        button.classList.toggle("selected", selected);
+        button.setAttribute("aria-pressed", String(selected));
+      });
+      weekdayGroup.hidden = draft.frequency !== "weekly";
+      weekdayGroup.querySelectorAll("button").forEach(button => {
+        const selected = draft.weekdays.includes(Number(button.dataset.weekday));
+        button.classList.toggle("selected", selected);
+        button.setAttribute("aria-pressed", String(selected));
+      });
+    };
+    [["daily", "每天"], ["weekly", "指定星期"]].forEach(([value, label]) => {
+      const button = taskButton(label, "", () => { draft.frequency = value; sync(); validation.hidden = true; });
+      button.dataset.habitFrequency = value;
+      frequencies.append(button);
+    });
+    FocusModel.HABIT_WEEKDAYS.forEach((day, index) => {
+      const button = taskButton(day, "habit-weekday", () => {
+        draft.weekdays = draft.weekdays.includes(index) ? draft.weekdays.filter(value => value !== index) : [...draft.weekdays, index].sort();
+        sync();
+        validation.hidden = true;
+      });
+      button.dataset.weekday = String(index);
+      button.setAttribute("aria-label", `每周${day}`);
+      weekdayGroup.append(button);
+    });
+    form.append(frequencies, weekdayGroup, element("p", "data-note habit-editor-note", "每天打卡一次，完成后可以撤销；非计划日不会出现在今日列表。"));
+    form.addEventListener("input", () => { validation.hidden = true; });
+    const actions = sheetActions("取消", closeModal, "添加习惯");
+    actions.classList.add("sheet-actions");
+    form.append(actions);
+    form.addEventListener("submit", event => {
+      event.preventDefault();
+      let validated;
+      try { validated = FocusModel.validateHabit({ title: title.value, category: category.value, ...draft }); }
+      catch (error) { showFormError(validation, error); return; }
+      const habit = { id: `habit-${state.nextHabitId++}`, createdAt: localDateKey(new Date()), archived: false, ...validated };
+      state.habits.push(habit);
+      state.habitReviewId = habit.id;
+      closeModal();
+      renderTasks();
+      toast(FocusModel.isHabitScheduled(habit, new Date()) ? `已添加「${habit.title}」，今天就可以开始。` : `已添加「${habit.title}」，下个安排日会出现在这里。`);
+      $("habit-list").querySelector(`[data-habit-check="${habit.id}"]`)?.focus({ preventScroll: true });
+    });
+    sync();
+    showModal("新习惯", form, "focus-item-sheet");
+  }
+
+  function syncTaskSection() {
+    const habits = state.taskSection === "habits";
+    $("tasks-heading-label").textContent = habits ? "习惯" : "待办";
+    $("task-help").hidden = habits;
+    $("add-task").setAttribute("aria-label", habits ? "新增习惯" : "新增待办");
+    $("add-task").setAttribute("aria-controls", habits ? "modal" : "todo-sheet");
+    $("todo-view").hidden = habits;
+    $("habit-view").hidden = !habits;
+    document.querySelectorAll("[data-task-section]").forEach(button => {
+      const selected = button.dataset.taskSection === state.taskSection;
+      button.classList.toggle("selected", selected);
+      button.setAttribute("aria-pressed", String(selected));
+    });
+  }
+
   function renderTasks() {
+    syncTaskSection();
+    if (state.taskSection === "habits") renderHabits();
+    else renderTodos();
+  }
+
+  function renderTodos() {
     const focusKey = document.activeElement?.dataset.taskFocus;
     const summary = taskSummary(activeTasks());
     $("pending-count").textContent = summary.total - summary.done;
@@ -3854,7 +4197,7 @@
 
   function showTaskUndo() {
     const last = state.taskUndo.at(-1);
-    $("task-undo").hidden = !last || $("page-tasks").hidden;
+    $("task-undo").hidden = !last || $("page-tasks").hidden || state.taskSection !== "todos";
     $("task-undo-message").textContent = last ? `${last.label} · ${last.task.title}${state.taskUndo.length > 1 ? `（可依次撤销 ${state.taskUndo.length} 次）` : ""}` : "";
   }
 
@@ -6420,6 +6763,13 @@
       applyFocusItem(item);
     }, "更换计时方向会重置当前计时，并保存为此专注项的默认模式。");
   }));
+  document.querySelectorAll("[data-task-section]").forEach(button => button.addEventListener("click", () => {
+    state.taskSection = button.dataset.taskSection;
+    closeSwipes();
+    $("phone-content").scrollTop = 0;
+    renderTasks();
+    showTaskUndo();
+  }));
   document.querySelectorAll("[data-filter]").forEach(button => button.addEventListener("click", () => changeTaskHistory(() => { state.filter = button.dataset.filter; })));
   $("phone-content").addEventListener("scroll", rememberTaskHistoryPosition, { passive: true });
   $("task-search").addEventListener("input", event => changeTaskHistory(() => {
@@ -6615,10 +6965,12 @@
     if (series[index]?.known) chooseAssetPoint(index);
   });
   document.querySelectorAll("[data-life-page]").forEach(button => button.addEventListener("click", () => {
-    if (button.dataset.lifePage === "tasks") state.filter = "done";
+    if (button.dataset.lifePage === "tasks") { state.filter = "done"; state.taskSection = "todos"; }
     navigate(button.dataset.lifePage);
   }));
-  $("add-task").addEventListener("click", () => taskEditor());
+  $("add-task").addEventListener("click", () => state.taskSection === "habits" ? habitEditor() : taskEditor());
+  $("add-habit-inline").addEventListener("click", habitEditor);
+  $("open-habit-review").addEventListener("click", () => openHabitReview(state.habitReviewId));
   $("add-task-inline").addEventListener("click", () => taskEditor());
   $("edit-goal").addEventListener("click", goalSettings);
   $("usage-ribbon").addEventListener("click", usageRibbonDetail);
@@ -6636,7 +6988,7 @@
   $("usage-permission").addEventListener("click", permissions);
   $("permissions-button").addEventListener("click", permissions);
   $("backup-button").addEventListener("click", () => information("备份与恢复 · 流程预览", [
-    "导出：选择保存位置，将待办、专注记录和个人偏好写入 JSON 文件。",
+    "导出：选择保存位置，将待办、习惯、专注记录和个人偏好写入 JSON 文件。",
     "恢复：选择备份文件，校验格式和版本，预览数据数量，再确认恢复。正式版会在覆盖前提示风险。",
     "这里仅展示计划中的流程，不读写文件。本原型的改动只保留在当前页面，刷新后恢复示例。",
   ]));

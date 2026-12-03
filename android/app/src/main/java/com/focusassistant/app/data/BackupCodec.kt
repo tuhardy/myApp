@@ -9,6 +9,8 @@ object BackupCodec {
     const val MAX_BYTES = 20 * 1024 * 1024
     const val MAX_PROJECTS = 10_000
     const val MAX_TODOS = 10_000
+    const val MAX_HABITS = 10_000
+    const val MAX_HABIT_LOGS = 200_000
     const val MAX_SESSIONS = 100_000
     const val MAX_PROGRESS = 200_000
     private const val MAX_DATE = 253402300799999L
@@ -16,6 +18,8 @@ object BackupCodec {
     fun encode(state: AppState): String = JSONObject().put("kind", "focus-assistant-backup").put("version", 1)
         .put("projects", JSONArray(state.projects.map(JsonCodec::project)))
         .put("todos", JSONArray(state.todos.map(JsonCodec::todo)))
+        .put("habits", JSONArray(state.habits.map(JsonCodec::habit)))
+        .put("habitLogs", JSONArray(state.habitLogs.map(JsonCodec::habitLog)))
         .put("sessions", JSONArray(state.sessions.map(JsonCodec::session)))
         .put("progress", JSONArray(state.progress.map(JsonCodec::progress)))
         .put("settings", JsonCodec.settings(state.settings)).toString()
@@ -31,20 +35,26 @@ object BackupCodec {
             root.objects("todos", MAX_TODOS).map(JsonCodec::readTodo),
             root.objects("sessions", MAX_SESSIONS).map(JsonCodec::readSession),
             root.objects("progress", MAX_PROGRESS).map(JsonCodec::readProgress),
-            JsonCodec.readSettings(root.getJSONObject("settings")))
+            JsonCodec.readSettings(root.getJSONObject("settings")),
+            habits = if (root.has("habits")) root.objects("habits", MAX_HABITS).map(JsonCodec::readHabit) else emptyList(),
+            habitLogs = if (root.has("habitLogs")) root.objects("habitLogs", MAX_HABIT_LOGS).map(JsonCodec::readHabitLog) else emptyList())
         validate(data)
         return data
     }
 
     fun validate(data: BackupData) {
-        require(data.projects.size <= MAX_PROJECTS && data.todos.size <= MAX_TODOS && data.sessions.size <= MAX_SESSIONS && data.progress.size <= MAX_PROGRESS) { "备份记录数超出限制" }
+        require(data.projects.size <= MAX_PROJECTS && data.todos.size <= MAX_TODOS && data.habits.size <= MAX_HABITS && data.habitLogs.size <= MAX_HABIT_LOGS && data.sessions.size <= MAX_SESSIONS && data.progress.size <= MAX_PROGRESS) { "备份记录数超出限制" }
         fun ids(values: List<String>) {
             require(values.all { it.isNotBlank() && it.length <= 128 } && values.toSet().size == values.size) { "记录标识缺失、重复或过长" }
         }
         fun date(value: Long) { require(value in 0..MAX_DATE) { "日期无效" } }
-        ids(data.projects.map { it.id }); ids(data.todos.map { it.id }); ids(data.sessions.map { it.id }); ids(data.progress.map { it.id })
+        ids(data.projects.map { it.id }); ids(data.todos.map { it.id }); ids(data.habits.map { it.id }); ids(data.sessions.map { it.id }); ids(data.progress.map { it.id })
+        require(data.habitLogs.map { it.habitId to it.date }.distinct().size == data.habitLogs.size) { "同一天的习惯打卡记录重复" }
         data.projects.forEach(Validation::project)
         data.todos.forEach(Validation::todo)
+        data.habits.forEach(Validation::habit)
+        val habitIds = data.habits.mapTo(mutableSetOf()) { it.id }
+        data.habitLogs.forEach { log -> Validation.habitLog(log); require(log.habitId in habitIds) { "打卡记录引用的习惯不存在" } }
         Validation.settings(data.settings)
         data.sessions.forEach { session ->
             Validation.project(Project(session.projectId, session.projectTitle, session.category, session.timerMode, session.targetMinutes))
@@ -68,7 +78,7 @@ object BackupCodec {
             require(entry.projectId == session.projectId && entry.sessionEndedAt == session.endedAt) { "进度快照与专注记录不一致" }
             date(entry.updatedAt)
         }
-        require(encode(AppState(data.projects, data.todos, data.sessions, data.progress, data.settings)).toByteArray(Charsets.UTF_8).size <= MAX_BYTES) { "备份不可超过 20 MiB" }
+        require(encode(AppState(data.projects, data.todos, data.sessions, data.progress, data.settings, habits = data.habits, habitLogs = data.habitLogs)).toByteArray(Charsets.UTF_8).size <= MAX_BYTES) { "备份不可超过 20 MiB" }
     }
 }
 
@@ -89,6 +99,12 @@ internal fun JSONObject.strings(key: String): List<String> {
     val array = getJSONArray(key)
     return (0 until array.length()).map { index -> array.get(index).let { require(it is String) { "$key 必须为文字列表" }; it } }
 }
+internal fun JSONObject.integers(key: String): List<Int> {
+    val array = getJSONArray(key)
+    return (0 until array.length()).map { index -> array.get(index).let { require(it is Int || it is Long) { "$key 必须为整数列表" }; (it as Number).toLong() }.let {
+        require(it in Int.MIN_VALUE..Int.MAX_VALUE) { "$key 超出整数范围" }; it.toInt()
+    } }
+}
 
 internal object JsonCodec {
     private fun nullable(value: Any?): Any = value ?: JSONObject.NULL
@@ -107,6 +123,13 @@ internal object JsonCodec {
         if (!value.has("completedAt") || value.isNull("completedAt")) null else value.long("completedAt").also {
             require(it in 0..Validation.MAX_TIMESTAMP_MS) { "完成日期无效" }
         })
+    fun habit(value: Habit): JSONObject = JSONObject().put("id", value.id).put("title", value.title).put("category", value.category)
+        .put("frequency", value.frequency.name.lowercase()).put("weekdays", JSONArray(value.weekdays))
+        .put("createdAt", value.createdAt).put("archived", value.archived)
+    fun readHabit(value: JSONObject) = Habit(value.string("id"), value.string("title"), value.string("category"),
+        HabitFrequency.valueOf(value.string("frequency").uppercase()), value.integers("weekdays"), value.string("createdAt"), value.boolean("archived"))
+    fun habitLog(value: HabitLog): JSONObject = JSONObject().put("habitId", value.habitId).put("date", value.date).put("completedAt", value.completedAt)
+    fun readHabitLog(value: JSONObject) = HabitLog(value.string("habitId"), value.string("date"), value.long("completedAt"))
     fun segment(value: TimeSegment): JSONObject = JSONObject().put("startedAt", value.startedAt).put("endedAt", value.endedAt)
     fun readSegment(value: JSONObject) = TimeSegment(value.long("startedAt"), value.long("endedAt"))
     fun session(value: FocusSession): JSONObject = JSONObject().put("id", value.id).put("projectId", value.projectId).put("projectTitle", value.projectTitle).put("category", value.category)

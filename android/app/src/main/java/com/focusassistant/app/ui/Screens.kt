@@ -620,6 +620,8 @@ internal fun TodosScreen(
     onEdit: (Todo) -> Unit,
     onDetails: (Todo) -> Unit,
     onComplete: (Todo) -> Unit,
+    onHabitToggle: (Habit, Boolean) -> Unit = { _, _ -> },
+    onHabitReview: (String) -> Unit = {},
     onToggleStep: (Todo, TodoStep) -> Unit,
     onRenew: (Todo) -> Unit,
     onArchive: (Todo) -> Unit,
@@ -654,7 +656,7 @@ internal fun TodosScreen(
     // 保存后把那张卡片带进视野；不在当前视图（例如已完成跳到其它月份）时不滚动。
     val saved = ui.justSaved
     LaunchedEffect(saved, groups.isNotEmpty()) {
-        if (saved == null) return@LaunchedEffect
+        if (saved == null || ui.section != TaskSection.TODOS) return@LaunchedEffect
         val key = "todo:${saved.id}"
         withFrameNanos { }
         val index = view.listState.layoutInfo.visibleItemsInfo.firstOrNull { it.key == key }?.index
@@ -669,26 +671,33 @@ internal fun TodosScreen(
             }
         }
     }
+    LaunchedEffect(ui.section) {
+        if (ui.section == TaskSection.HABITS) ui.habitListState.scrollToItem(0) else view.listState.scrollToItem(0)
+    }
     Column(Modifier.fillMaxSize().background(Color.White)) {
-        LazyColumn(state = view.listState, modifier = Modifier.weight(1f).fillMaxWidth(),
+        LazyColumn(state = if (ui.section == TaskSection.HABITS) ui.habitListState else view.listState, modifier = Modifier.weight(1f).fillMaxWidth(),
             contentPadding = PaddingValues(horizontal = 20.dp, vertical = 14.dp)) {
             item(key = "todo-header") {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
-                        Text(buildAnnotatedString { append("待办"); withStyle(SpanStyle(color = Accent)) { append(".") } },
+                        Text(buildAnnotatedString { append(if (ui.section == TaskSection.HABITS) "习惯" else "待办"); withStyle(SpanStyle(color = Accent)) { append(".") } },
                             fontSize = 26.sp, lineHeight = 36.sp, letterSpacing = (-0.9).sp, fontWeight = FontWeight.SemiBold)
-                        TextButton(onClick = onHelp, contentPadding = PaddingValues(horizontal = 8.dp),
+                        if (ui.section == TaskSection.TODOS) TextButton(onClick = onHelp, contentPadding = PaddingValues(horizontal = 8.dp),
                             modifier = Modifier.padding(start = 8.dp).weight(1f, fill = false).heightIn(min = 48.dp)) {
                             Text("使用指南", color = Muted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
                     }
                     IconButton(enabled = !busy, onClick = onCreate,
                         modifier = Modifier.size(48.dp).clip(CircleShape).background(Accent)) {
-                        Icon(Icons.Outlined.Add, "新增待办", tint = Color.White, modifier = Modifier.size(21.dp))
+                        Icon(Icons.Outlined.Add, if (ui.section == TaskSection.HABITS) "新增习惯" else "新增待办", tint = Color.White, modifier = Modifier.size(21.dp))
                     }
                 }
-                TodoTabs(ui.filter, pending, done, archived, ui::setFilter)
+                TaskSectionSwitch(ui.section, ui::setSection)
+                if (ui.section == TaskSection.TODOS) TodoTabs(ui.filter, pending, done, archived, ui::setFilter)
             }
+            if (ui.section == TaskSection.HABITS) {
+                habitContent(state, today, busy, onCreate, onHabitToggle, onHabitReview)
+            } else {
             if (history != null) {
                 item(key = "history-controls") { TodoHistoryControls(ui, history, today, onPickMonth) }
             } else {
@@ -760,8 +769,9 @@ internal fun TodosScreen(
                     }
                 }
             }
+            }
         }
-        ui.undo.lastOrNull()?.let { entry ->
+        if (ui.section == TaskSection.TODOS) ui.undo.lastOrNull()?.let { entry ->
             Surface(shape = RoundedCornerShape(14.dp), border = androidx.compose.foundation.BorderStroke(1.dp, Line),
                 color = Color.White, shadowElevation = 4.dp,
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp)) {
@@ -1125,14 +1135,14 @@ private fun StepPath(todo: Todo, expanded: Boolean, enabled: Boolean, onExpand: 
     }
 }
 
-/** 对应原型 .add-task-inline：虚线框，只在待完成为空时出现。 */
+/** 对应原型 .add-task-inline：虚线框，待办与习惯空状态共用。 */
 @Composable
-private fun TodoDashedButton(enabled: Boolean, onClick: () -> Unit) {
+internal fun TodoDashedButton(enabled: Boolean, onClick: () -> Unit, label: String = "添加一个小目标") {
     Row(Modifier.fillMaxWidth().padding(top = 14.dp).heightIn(min = 48.dp).clip(RoundedCornerShape(14.dp))
         .dashedBorder(Color(0xFFC9C9C9), 14.dp).clickable(enabled = enabled, role = Role.Button, onClick = onClick).padding(12.dp),
         horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
         Icon(Icons.Outlined.Add, null, tint = AccentDark, modifier = Modifier.size(16.dp))
-        Text("添加一个小目标", color = AccentDark, fontSize = 12.sp, modifier = Modifier.padding(start = 7.dp))
+        Text(label, color = AccentDark, fontSize = 12.sp, modifier = Modifier.padding(start = 7.dp))
     }
 }
 

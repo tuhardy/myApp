@@ -68,10 +68,16 @@ data class AppState(
     /** 音乐曲库、歌单、音频文件与真实收听事件仅保存在本机；现有 JSON 备份不打包，恢复时原样保留。 */
     val musicTracks: List<MusicTrack> = emptyList(),
     val musicListens: List<MusicListen> = emptyList(),
-    val musicPlaylists: List<MusicPlaylist> = emptyList()
+    val musicPlaylists: List<MusicPlaylist> = emptyList(),
+    /** 习惯与每日打卡进入完整备份；旧备份缺失时为空。 */
+    val habits: List<Habit> = emptyList(),
+    val habitLogs: List<HabitLog> = emptyList()
 )
 data class TimerEvent(val kind: TimerEventKind, val projectTitle: String, val sessionId: String? = null)
-data class BackupData(val projects: List<Project>, val todos: List<Todo>, val sessions: List<FocusSession>, val progress: List<ProgressEntry>, val settings: AppSettings)
+data class BackupData(
+    val projects: List<Project>, val todos: List<Todo>, val sessions: List<FocusSession>, val progress: List<ProgressEntry>, val settings: AppSettings,
+    val habits: List<Habit> = emptyList(), val habitLogs: List<HabitLog> = emptyList(),
+)
 
 object Validation {
     const val MAX_TIMESTAMP_MS = 253402300799999L
@@ -106,6 +112,21 @@ object Validation {
         val ids = value.steps.map { it.id }
         require(ids.all { it.isNotBlank() && it.length <= 128 } && ids.toSet().size == ids.size) { "小步标识缺失或重复" }
         value.steps.forEach { require(it.title.isNotBlank() && it.title.length <= MAX_STEP_TITLE) { "小步名称须为 1–$MAX_STEP_TITLE 个字符" } }
+    }
+    fun habit(value: Habit) {
+        require(value.id.isNotBlank() && value.id.length <= 128) { "习惯标识无效" }
+        require(value.title.isNotBlank() && value.title.length <= MAX_TITLE && value.category.length <= MAX_TITLE) { "习惯名称或分类无效" }
+        require(runCatching { java.time.LocalDate.parse(value.createdAt) }.isSuccess) { "习惯开始日期须为 YYYY-MM-DD" }
+        require(value.weekdays.all { it in 0..6 } && value.weekdays == value.weekdays.distinct().sorted()) { "习惯重复日期无效" }
+        when (value.frequency) {
+            HabitFrequency.DAILY -> require(value.weekdays.isEmpty()) { "每天习惯不需要选择星期" }
+            HabitFrequency.WEEKLY -> require(value.weekdays.isNotEmpty()) { "请至少选择一个星期。" }
+        }
+    }
+    fun habitLog(value: HabitLog) {
+        require(value.habitId.isNotBlank() && value.habitId.length <= 128) { "习惯记录标识无效" }
+        require(runCatching { java.time.LocalDate.parse(value.date) }.isSuccess) { "打卡日期须为 YYYY-MM-DD" }
+        require(value.completedAt in 0..MAX_TIMESTAMP_MS) { "打卡时间无效" }
     }
     private val DATE_KEY = Regex("""^\d{4}-\d{2}-\d{2}$""")
     fun settings(value: AppSettings) {
