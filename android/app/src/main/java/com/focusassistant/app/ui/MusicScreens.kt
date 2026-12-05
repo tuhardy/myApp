@@ -3,6 +3,7 @@ package com.focusassistant.app.ui
 import android.app.DatePickerDialog
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.util.LruCache
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
@@ -12,8 +13,10 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
@@ -72,6 +75,7 @@ internal class MusicUiState {
     var period by mutableStateOf(Period.WEEK)
     var anchor by mutableStateOf(LocalDate.now())
     var rankLimit by mutableIntStateOf(MUSIC_RANK_PAGE)
+    var featuredOffset by mutableIntStateOf(0)
     fun resetHistory() { rankLimit = MUSIC_RANK_PAGE }
 }
 
@@ -81,13 +85,29 @@ private const val MUSIC_MIN_YEAR = 1900
 private const val MUSIC_MAX_YEAR = 2100
 
 // 与浏览器 music-* 样式一致：音乐页使用更明亮的播放橙和独立的灰阶。
-private val MusicOrange = Color(0xFFEF5B24)
-internal val MusicMuted = Color(0xFF686E72)
-private val MusicSurface = Color(0xFFF2F3F3)
-internal val MusicLine = Color(0xFFDDE0E1)
-private val MusicSongLine = Color(0xFFE7E9E9)
-private val MusicCurrent = Color(0xFFF7F7F6)
-private val MusicWaveIdle = Color(0xFFC9CED0)
+private val MusicOrange = Color(0xFFED805B)
+private val MusicAccentInk = Color(0xFF9B4A30)
+private val MusicAccentSoft = Color(0xFFFFF0E9)
+internal val MusicMuted = Color(0xFF71767D)
+private val MusicSurface = Color(0xFFF5F6F7)
+internal val MusicLine = Color(0xFFE7E9EC)
+private val MusicSongLine = Color(0xFFE7E9EC)
+private val MusicCurrent = Color(0xFFFFF7F3)
+private val MusicWaveIdle = Color(0xFFC5C9CE)
+
+private val musicCoverBitmapCache = object : LruCache<String, Bitmap>(
+    (Runtime.getRuntime().maxMemory() / 1024 / 16).toInt().coerceIn(4096, 16384)
+) {
+    override fun sizeOf(key: String, value: Bitmap): Int = (value.byteCount / 1024).coerceAtLeast(1)
+}
+
+private fun musicHeatColors(level: Int): Pair<Color, Color> = when (level) {
+    1 -> Color(0xFFFFF0E9) to Ink
+    2 -> Color(0xFFF8D0C0) to Ink
+    3 -> Color(0xFFF1A183) to Ink
+    4 -> Color(0xFFED805B) to Color(0xFF252729)
+    else -> MusicSurface to Ink
+}
 
 internal data class MusicPlaylistActions(
     val create: () -> Unit = {},
@@ -165,10 +185,10 @@ internal fun MusicScreen(
                 onBack = { state.playlistId = null })
         } else {
             MusicHeader(state, onAdd)
-            LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(start = 23.dp, end = 23.dp, bottom = 20.dp)) {
+            LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(start = 20.dp, end = 20.dp, bottom = 18.dp)) {
                 when (state.tab) {
                     MusicTab.RECOMMEND -> item(key = "recommend") {
-                        RecommendationPanel(tracks, listens, playlists, state, onPlay, onToggle, onOpenPlayer)
+                        RecommendationPanel(tracks, listens, playlists, state, onPlay, onToggle, onOpenPlayer, onPrevious, onNext, onSeek)
                     }
                     MusicTab.PLAYLISTS -> item(key = "playlists") {
                         MusicSectionHeading("我的歌单", "${playlists.size} 个")
@@ -182,16 +202,19 @@ internal fun MusicScreen(
                             Text("新建歌单", fontSize = 12.sp)
                         }
                     }
-                    MusicTab.SONGS -> item(key = "songs") {
+                    MusicTab.SONGS -> {
                         val query = state.query.trim()
                         val filtered = tracks.filter { query.isEmpty() || "${it.title} ${it.artist}".contains(query, ignoreCase = true) }
-                        MusicSectionHeading("全部歌曲", if (query.isEmpty()) "${tracks.size} 首" else "${filtered.size} 首匹配")
-                        if (filtered.isEmpty()) EmptyCard(if (tracks.isEmpty()) "还没有本机歌曲" else "没有匹配的歌曲",
-                            if (tracks.isEmpty()) "选择右上角「＋」，从共享目录批量导入 B 站缓存音频。" else "换个歌名或歌手试试。")
-                        else Column { filtered.forEachIndexed { index, track ->
+                        item(key = "songs-heading") {
+                            MusicSectionHeading("全部歌曲", if (query.isEmpty()) "${tracks.size} 首" else "${filtered.size} 首匹配")
+                        }
+                        if (filtered.isEmpty()) item(key = "songs-empty") {
+                            EmptyCard(if (tracks.isEmpty()) "还没有本机歌曲" else "没有匹配的歌曲",
+                                if (tracks.isEmpty()) "选择右上角「＋」，从共享目录批量导入 B 站缓存音频。" else "换个歌名或歌手试试。")
+                        } else itemsIndexed(filtered, key = { _, track -> track.id }, contentType = { _, _ -> "song" }) { index, track ->
                             SongRow(track, current?.id == track.id, showDivider = index < filtered.lastIndex,
                                 onMore = { playlistActions.addTrack(track) }, onClick = { onPlay(track) })
-                        } }
+                        }
                     }
                     MusicTab.HISTORY -> item(key = "history") {
                         MusicHistoryPanel(tracks, listens, state, today, onMessage, onPlay)
@@ -199,38 +222,38 @@ internal fun MusicScreen(
                 }
                 if (state.tab != MusicTab.HISTORY) item(key = "data-note") {
                     Text("本机曲库与真实收听记录 · 支持后台播放、进度拖动、队列编辑和歌曲信息修改",
-                        color = MusicMuted, fontSize = 12.sp, lineHeight = 22.sp, textAlign = TextAlign.Center,
+                        color = MusicMuted, fontSize = 10.sp, lineHeight = 18.sp, textAlign = TextAlign.Center,
                         modifier = Modifier.fillMaxWidth().padding(top = 16.dp))
                 }
             }
         }
-        if (current != null) MiniPlayer(current, state.playback, onToggle, onOpenPlayer)
+        if (current != null) MiniPlayer(current, state, onToggle, onOpenPlayer)
     }
 }
 
 @Composable
 private fun MusicHeader(state: MusicUiState, onAdd: () -> Unit) {
-    Column(Modifier.fillMaxWidth().padding(start = 23.dp, end = 23.dp, top = 22.dp)) {
-        Row(Modifier.fillMaxWidth().padding(bottom = 13.dp), verticalAlignment = Alignment.CenterVertically) {
+    Column(Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, top = 18.dp)) {
+        Row(Modifier.fillMaxWidth().padding(bottom = 11.dp), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
-                Text("流行歌单与日常收听", color = MusicMuted, fontSize = 12.sp, letterSpacing = 0.4.sp,
-                    modifier = Modifier.padding(bottom = 4.dp))
-                Text("声音馆.", fontSize = 26.sp, lineHeight = 36.sp, letterSpacing = (-0.9).sp, fontWeight = FontWeight.SemiBold)
+                Text("今天，从一首喜欢的歌开始", color = MusicMuted, fontSize = 10.sp,
+                    modifier = Modifier.padding(bottom = 3.dp))
+                Text("声音馆.", fontSize = 24.sp, lineHeight = 32.sp, letterSpacing = (-0.8).sp, fontWeight = FontWeight.SemiBold)
             }
             IconButton(onClick = onAdd,
-                Modifier.size(44.dp).clip(RoundedCornerShape(10.dp)).background(Ink)) {
-                Icon(Icons.Outlined.Add, "导入 B 站音频", Modifier.size(18.dp), tint = Color.White)
+                Modifier.size(40.dp).clip(RoundedCornerShape(12.dp)).border(1.dp, MusicLine, RoundedCornerShape(12.dp)).background(Color.White)) {
+                Icon(Icons.Outlined.Add, "导入 B 站音频", Modifier.size(17.dp), tint = Ink)
             }
         }
         BasicTextField(state.query, { state.query = it },
-            Modifier.fillMaxWidth().height(42.dp).background(MusicSurface, RoundedCornerShape(8.dp)).padding(horizontal = 12.dp),
-            singleLine = true, textStyle = TextStyle(color = Ink, fontSize = 13.sp), cursorBrush = SolidColor(Accent),
+            Modifier.fillMaxWidth().height(40.dp).background(MusicSurface, RoundedCornerShape(12.dp)).padding(horizontal = 11.dp),
+            singleLine = true, textStyle = TextStyle(color = Ink, fontSize = 12.sp), cursorBrush = SolidColor(MusicOrange),
             decorationBox = { innerTextField ->
                 Row(Modifier.fillMaxSize(), verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Outlined.Search, null, Modifier.size(17.dp), tint = MusicMuted)
+                    Icon(Icons.Outlined.Search, null, Modifier.size(16.dp), tint = MusicMuted)
                     Spacer(Modifier.width(8.dp))
                     Box(Modifier.weight(1f)) {
-                        if (state.query.isEmpty()) Text("搜索歌名或歌手", color = MusicMuted, fontSize = 13.sp)
+                        if (state.query.isEmpty()) Text("搜索歌名或歌手", color = MusicMuted, fontSize = 12.sp)
                         innerTextField()
                     }
                 }
@@ -464,18 +487,15 @@ private fun musicFileSize(bytes: Long): String = when {
 
 @Composable
 private fun MusicTabs(state: MusicUiState) {
-    Box(Modifier.fillMaxWidth().padding(top = 7.dp)) {
-        HorizontalDivider(Modifier.align(Alignment.BottomCenter), color = MusicLine)
-        Row(horizontalArrangement = Arrangement.spacedBy(25.dp)) {
-            MusicTab.entries.forEach { tab ->
-                val selected = state.tab == tab
-                Column(Modifier.height(44.dp).clickable { state.tab = tab; state.playlistId = null },
-                    verticalArrangement = Arrangement.Bottom) {
-                    Text(tab.label, color = if (selected) Ink else MusicMuted, fontSize = 13.sp,
-                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal)
-                    Spacer(Modifier.height(10.dp))
-                    Box(Modifier.width(26.dp).height(2.dp).background(if (selected) MusicOrange else Color.Transparent))
-                }
+    Row(Modifier.fillMaxWidth().padding(top = 10.dp).clip(RoundedCornerShape(12.dp))
+        .background(MusicSurface).padding(3.dp), horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+        MusicTab.entries.forEach { tab ->
+            val selected = state.tab == tab
+            Box(Modifier.weight(1f).height(34.dp).clip(RoundedCornerShape(9.dp))
+                .background(if (selected) Color.White else Color.Transparent)
+                .clickable { state.tab = tab; state.playlistId = null }, contentAlignment = Alignment.Center) {
+                Text(tab.label, color = if (selected) Ink else MusicMuted, fontSize = 11.sp,
+                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal)
             }
         }
     }
@@ -483,49 +503,118 @@ private fun MusicTabs(state: MusicUiState) {
 
 @Composable
 private fun RecommendationPanel(tracks: List<MusicTrack>, listens: List<MusicListen>, playlists: List<MusicPlaylist>, state: MusicUiState,
-    onPlay: (MusicTrack) -> Unit, onToggle: () -> Unit, onOpenPlayer: () -> Unit) {
+    onPlay: (MusicTrack) -> Unit, onToggle: () -> Unit, onOpenPlayer: () -> Unit,
+    onPrevious: () -> Unit, onNext: () -> Unit, onSeek: (Long) -> Unit) {
     val current = tracks.find { it.id == state.selectedTrackId }
-    if (current == null) EmptyCard("还没有本机歌曲", "导入后可在这里播放应用私有目录中的真实音频。", Modifier.padding(top = 19.dp))
-    else CurrentPlaybackCard(current, state.playing, onOpenPlayer, onToggle)
+    if (current == null) EmptyCard("还没有本机歌曲", "导入后可在这里播放应用私有目录中的真实音频。", Modifier.padding(top = 16.dp))
+    else CurrentPlaybackCard(current, state.playback, onOpenPlayer, onToggle, onPrevious, onNext, onSeek)
+
+    MusicSectionHeading("为你精选", action = if (tracks.size > 6) "换一批" else null) {
+        if (tracks.isNotEmpty()) state.featuredOffset = (state.featuredOffset + 6) % tracks.size
+    }
+    Text("从本机曲库与最近收听中挑选，左右滑动浏览", color = MusicMuted, fontSize = 9.sp,
+        modifier = Modifier.padding(start = 1.dp, bottom = 9.dp))
+    val byId = tracks.associateBy { it.id }
+    val recentIds = listens.sortedByDescending { it.playedAt }.map { it.trackId }.distinct()
+    val recentSet = recentIds.toSet()
+    val ordered = recentIds.mapNotNull(byId::get) + tracks.filterNot { it.id in recentSet }
+    val featured = List(minOf(6, ordered.size)) { index -> ordered[(state.featuredOffset + index) % ordered.size] }
+    if (featured.isEmpty()) EmptyCard("曲库还是空的", "导入真实音频后，可在这里连续浏览，不会填入示例歌曲。")
+    else FeaturedShelf(featured, recentSet, current?.id, onPlay)
+
     MusicSectionHeading("我的歌单", action = "全部") { state.tab = MusicTab.PLAYLISTS }
     if (playlists.isEmpty()) EmptyCard("还没有本机歌单", "在「歌单」页新建后，会显示在这里。")
     else MusicPlaylistGrid(playlists.take(3), tracks) { state.playlistId = it.id }
-    Spacer(Modifier.height(2.dp))
-    MusicSectionHeading("最近播放", action = "全部歌曲") { state.tab = MusicTab.SONGS }
-    val byId = tracks.associateBy { it.id }
-    val recent = listens.sortedByDescending { it.playedAt }.mapNotNull { byId[it.trackId] }.distinctBy { it.id }.take(2)
-    if (recent.isEmpty()) EmptyCard("还没有收听记录", "实际播放累计满 10 秒后才会生成记录。")
-    else Column { recent.forEachIndexed { index, track ->
-        SongRow(track, current?.id == track.id, showDivider = index < recent.lastIndex) { onPlay(track) }
-    } }
 }
 
 @Composable
-private fun CurrentPlaybackCard(track: MusicTrack, playing: Boolean, onOpen: () -> Unit, onToggle: () -> Unit) {
-    Column(Modifier.fillMaxWidth().padding(top = 19.dp)) {
-        Row(Modifier.fillMaxWidth().clickable(onClick = onOpen).padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-            TrackCoverArt(track, Modifier.size(68.dp), radius = 9.dp)
-            Column(Modifier.weight(1f).padding(horizontal = 14.dp)) {
-                Text(if (playing) "正在播放" else "继续播放", color = MusicMuted, fontSize = 11.sp)
-                Text(track.title, Modifier.padding(top = 4.dp), fontSize = 16.sp, fontWeight = FontWeight.SemiBold,
-                    maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text(track.artist, color = MusicMuted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            }
-            IconButton(onClick = onToggle, Modifier.size(48.dp)) {
-                Icon(if (playing) Icons.Outlined.Pause else Icons.Outlined.PlayArrow, if (playing) "暂停" else "播放", tint = MusicOrange)
+private fun FeaturedShelf(tracks: List<MusicTrack>, recentIds: Set<String>, selectedId: String?, onPlay: (MusicTrack) -> Unit) {
+    LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp), contentPadding = PaddingValues(end = 18.dp, bottom = 5.dp)) {
+        itemsIndexed(tracks, key = { _, track -> track.id }) { _, track ->
+            Column(Modifier.width(112.dp).clickable { onPlay(track) }
+                .semantics { contentDescription = "播放精选歌曲 ${track.title}，${track.artist}" }) {
+                Box {
+                    TrackCoverArt(track, Modifier.size(112.dp), radius = 15.dp)
+                    Box(Modifier.align(Alignment.BottomEnd).padding(7.dp).size(29.dp)
+                        .clip(CircleShape).background(Color.White.copy(alpha = 0.94f)), contentAlignment = Alignment.Center) {
+                        Icon(Icons.Outlined.PlayArrow, null, Modifier.size(14.dp), tint = Ink)
+                    }
+                    if (track.id == selectedId) Box(Modifier.matchParentSize().border(2.dp, MusicOrange, RoundedCornerShape(15.dp)))
+                }
+                Text(track.title, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1,
+                    overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 7.dp))
+                Text(track.artist, color = MusicMuted, fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(if (track.id in recentIds) "近期常听" else "本机曲库", color = MusicAccentInk, fontSize = 9.sp,
+                    modifier = Modifier.padding(top = 2.dp))
             }
         }
-        HorizontalDivider(color = MusicLine, modifier = Modifier.padding(top = 11.dp))
+    }
+}
+
+@Composable
+private fun CurrentPlaybackCard(track: MusicTrack, playback: MusicPlaybackSnapshot, onOpen: () -> Unit,
+    onToggle: () -> Unit, onPrevious: () -> Unit, onNext: () -> Unit, onSeek: (Long) -> Unit) {
+    Column(Modifier.fillMaxWidth().padding(top = 16.dp).clip(RoundedCornerShape(20.dp))
+        .border(1.dp, Color(0xFFF2E5DE), RoundedCornerShape(20.dp)).background(Color(0xFFFFF8F4)).padding(14.dp)) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.size(5.dp).clip(CircleShape).background(MusicOrange))
+            Text(if (playback.playing) "正在播放" else "继续播放", color = MusicAccentInk, fontSize = 10.sp,
+                modifier = Modifier.padding(start = 6.dp).weight(1f))
+            Text("打开完整播放器", color = MusicMuted, fontSize = 9.sp)
+        }
+        Row(Modifier.fillMaxWidth().padding(top = 12.dp).clickable(onClick = onOpen), verticalAlignment = Alignment.CenterVertically) {
+            TrackCoverArt(track, Modifier.size(104.dp), radius = 16.dp)
+            Column(Modifier.weight(1f).padding(start = 13.dp)) {
+                Text(track.title, fontSize = 20.sp, lineHeight = 25.sp, fontWeight = FontWeight.SemiBold,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(track.artist, color = MusicMuted, fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(top = 3.dp))
+                Row(Modifier.padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(onClick = onPrevious, Modifier.size(34.dp)) {
+                        Icon(Icons.Outlined.SkipPrevious, "上一首", Modifier.size(17.dp), tint = MusicMuted)
+                    }
+                    FilledIconButton(onClick = onToggle, Modifier.size(40.dp), shape = CircleShape,
+                        colors = IconButtonDefaults.filledIconButtonColors(containerColor = Ink, contentColor = Color.White)) {
+                        Icon(if (playback.playing) Icons.Outlined.Pause else Icons.Outlined.PlayArrow,
+                            if (playback.playing) "暂停" else "播放", Modifier.size(16.dp))
+                    }
+                    IconButton(onClick = onNext, Modifier.size(34.dp)) {
+                        Icon(Icons.Outlined.SkipNext, "下一首", Modifier.size(17.dp), tint = MusicMuted)
+                    }
+                }
+            }
+        }
+        MusicCompactProgress(playback, onSeek)
+    }
+}
+
+@Composable
+private fun MusicCompactProgress(playback: MusicPlaybackSnapshot, onSeek: (Long) -> Unit) {
+    val duration = playback.durationMs.coerceAtLeast(0L)
+    var dragging by remember(playback.trackId) { mutableStateOf<Float?>(null) }
+    val value = dragging ?: playback.positionMs.toFloat().coerceIn(0f, duration.coerceAtLeast(1L).toFloat())
+    Column(Modifier.fillMaxWidth().padding(top = 8.dp)) {
+        Slider(value = value, onValueChange = { dragging = it },
+            onValueChangeFinished = { dragging?.let { onSeek(it.toLong()) }; dragging = null },
+            valueRange = 0f..duration.coerceAtLeast(1L).toFloat(), enabled = duration > 0,
+            modifier = Modifier.fillMaxWidth().height(28.dp),
+            colors = SliderDefaults.colors(thumbColor = MusicOrange, activeTrackColor = MusicOrange,
+                inactiveTrackColor = Color(0xFFEADFD9), disabledThumbColor = MusicOrange.copy(alpha = 0.55f),
+                disabledActiveTrackColor = MusicOrange.copy(alpha = 0.55f), disabledInactiveTrackColor = Color(0xFFEADFD9)))
+        Row(Modifier.fillMaxWidth().offset(y = (-5).dp)) {
+            Text(musicPositionText(dragging?.toLong() ?: playback.positionMs), Modifier.weight(1f), color = MusicMuted, fontSize = 9.sp)
+            Text(musicPositionText(duration), color = MusicMuted, fontSize = 9.sp)
+        }
     }
 }
 
 @Composable
 private fun MusicSectionHeading(title: String, detail: String? = null, action: String? = null, modifier: Modifier = Modifier.fillMaxWidth(), onAction: (() -> Unit)? = null) {
-    Row(modifier.padding(top = 18.dp, bottom = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-        Text(title, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f).semantics { heading() })
-        if (detail != null) Text(detail, color = MusicMuted, fontSize = 11.sp)
-        if (action != null && onAction != null) TextButton(onClick = onAction, Modifier.height(36.dp),
-            contentPadding = PaddingValues(0.dp)) { Text(action, color = MusicMuted, fontSize = 11.sp) }
+    Row(modifier.padding(top = 16.dp, bottom = 9.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(title, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f).semantics { heading() })
+        if (detail != null) Text(detail, color = MusicMuted, fontSize = 10.sp)
+        if (action != null && onAction != null) TextButton(onClick = onAction, Modifier.height(32.dp),
+            contentPadding = PaddingValues(0.dp)) { Text(action, color = MusicMuted, fontSize = 10.sp) }
     }
 }
 
@@ -538,9 +627,9 @@ private fun MusicPlaylistGrid(playlists: List<MusicPlaylist>, tracks: List<Music
                 row.forEach { playlist ->
                     Column(Modifier.weight(1f).clickable { onOpen(playlist) }.semantics { contentDescription = "歌单 ${playlist.name}，${playlist.trackIds.size} 首" }) {
                         PlaylistCoverArt(playlist, playlist.trackIds.mapNotNull(byId::get), Modifier.fillMaxWidth().aspectRatio(1f))
-                        Text(playlist.name, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.padding(top = 7.dp))
-                        Text("${playlist.trackIds.size} 首", color = MusicMuted, fontSize = 10.sp)
+                        Text(playlist.name, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.padding(top = 6.dp))
+                        Text("${playlist.trackIds.size} 首", color = MusicMuted, fontSize = 9.sp)
                     }
                 }
                 repeat(3 - row.size) { Spacer(Modifier.weight(1f)) }
@@ -676,25 +765,25 @@ private fun PlaylistCoverArt(playlist: MusicPlaylist, songs: List<MusicTrack>, m
 private fun SongRow(track: MusicTrack, selected: Boolean, rank: Int? = null, stats: Pair<Int, Long>? = null,
     showDivider: Boolean = true, onMore: (() -> Unit)? = null, onClick: () -> Unit) {
     Column(Modifier.fillMaxWidth()) {
-        Row(Modifier.fillMaxWidth().heightIn(min = if (rank == null) 60.dp else 68.dp)
+        Row(Modifier.fillMaxWidth().heightIn(min = if (rank == null) 56.dp else 62.dp)
             .background(if (selected) MusicCurrent else Color.Transparent)
-            .clickable(onClick = onClick).padding(vertical = 8.dp),
+            .clickable(onClick = onClick).padding(vertical = 7.dp),
             verticalAlignment = Alignment.CenterVertically) {
             if (rank != null) {
-                Text("$rank", color = if (rank == 1) Accent else Color(0xFF8B9093), fontSize = if (rank == 1) 16.sp else 12.sp,
-                    fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center, modifier = Modifier.width(20.dp))
+                Text("$rank", color = if (rank == 1) MusicOrange else Color(0xFF8B9093), fontSize = if (rank == 1) 14.sp else 11.sp,
+                    fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center, modifier = Modifier.width(18.dp))
                 Spacer(Modifier.width(9.dp))
             }
-            TrackCoverArt(track, Modifier.size(40.dp), radius = 6.dp)
-            Column(Modifier.weight(1f).padding(horizontal = 10.dp)) {
-                Text(track.title, color = if (selected) AccentDark else Ink, fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
+            TrackCoverArt(track, Modifier.size(36.dp), radius = 9.dp)
+            Column(Modifier.weight(1f).padding(horizontal = 9.dp)) {
+                Text(track.title, color = if (selected) MusicAccentInk else Ink, fontSize = 12.sp, fontWeight = FontWeight.SemiBold,
                     maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text(track.artist, color = MusicMuted, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(track.artist, color = MusicMuted, fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
-            if (stats == null) Text(clockText(track.durationSeconds), color = MusicMuted, fontSize = 10.sp)
-            else Column(Modifier.widthIn(min = 62.dp), horizontalAlignment = Alignment.End) {
-                Text("${stats.first} 次", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                Text(musicDurationText(stats.second), color = MusicMuted, fontSize = 10.sp, modifier = Modifier.padding(top = 3.dp))
+            if (stats == null) Text(clockText(track.durationSeconds), color = MusicMuted, fontSize = 9.sp)
+            else Column(Modifier.widthIn(min = 56.dp), horizontalAlignment = Alignment.End) {
+                Text("${stats.first} 次", fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                Text(musicDurationText(stats.second), color = MusicMuted, fontSize = 9.sp, modifier = Modifier.padding(top = 2.dp))
             }
             if (onMore != null) IconButton(onClick = onMore, Modifier.size(36.dp)) {
                 Icon(Icons.Outlined.MoreVert, "添加到歌单 ${track.title}", Modifier.size(18.dp), tint = MusicMuted)
@@ -707,7 +796,9 @@ private fun SongRow(track: MusicTrack, selected: Boolean, rank: Int? = null, sta
 @Composable
 internal fun rememberTrackCoverBitmap(track: MusicTrack): Bitmap? {
     val context = LocalContext.current
-    val bitmap by produceState<Bitmap?>(null, track.id, track.coverFile) {
+    val cacheKey = "${track.id}:${track.coverFile}"
+    val bitmap by produceState<Bitmap?>(musicCoverBitmapCache.get(cacheKey), cacheKey) {
+        if (value != null) return@produceState
         value = withContext(Dispatchers.IO) {
             val file = MusicFiles.cover(context.applicationContext, track) ?: return@withContext null
             val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
@@ -716,7 +807,7 @@ internal fun rememberTrackCoverBitmap(track: MusicTrack): Bitmap? {
             var sample = 1
             while (bounds.outWidth / (sample * 2) >= 256 && bounds.outHeight / (sample * 2) >= 256) sample *= 2
             BitmapFactory.decodeFile(file.path, BitmapFactory.Options().apply { inSampleSize = sample })
-        }
+        }?.also { musicCoverBitmapCache.put(cacheKey, it) }
     }
     return bitmap
 }
@@ -759,20 +850,21 @@ private fun EmptyCard(title: String, detail: String, modifier: Modifier = Modifi
 }
 
 @Composable
-private fun MiniPlayer(track: MusicTrack, playback: MusicPlaybackSnapshot, onToggle: () -> Unit, onOpen: () -> Unit) {
-    Column(Modifier.fillMaxWidth().background(Color.White).padding(start = 12.dp, end = 12.dp, top = 8.dp, bottom = 7.dp)) {
-        Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(MusicSurface)) {
-            Row(Modifier.fillMaxWidth().heightIn(min = 62.dp).clickable(onClick = onOpen).padding(start = 10.dp, end = 8.dp, top = 3.dp),
+private fun MiniPlayer(track: MusicTrack, state: MusicUiState, onToggle: () -> Unit, onOpen: () -> Unit) {
+    val playback = state.playback
+    Column(Modifier.fillMaxWidth().background(Color.White).padding(start = 12.dp, end = 12.dp, top = 7.dp, bottom = 10.dp)) {
+        Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(15.dp)).border(1.dp, MusicLine, RoundedCornerShape(15.dp)).background(Color.White)) {
+            Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).clickable(onClick = onOpen).padding(start = 9.dp, end = 8.dp, top = 3.dp),
                 verticalAlignment = Alignment.CenterVertically) {
-                TrackCoverArt(track, Modifier.size(36.dp), radius = 6.dp)
-                Column(Modifier.weight(1f).padding(horizontal = 10.dp)) {
-                    Text(track.title, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Text(track.artist, color = MusicMuted, fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                TrackCoverArt(track, Modifier.size(32.dp), radius = 8.dp)
+                Column(Modifier.weight(1f).padding(horizontal = 9.dp)) {
+                    Text(track.title, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(track.artist, color = MusicMuted, fontSize = 9.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
-                FilledIconButton(onClick = onToggle, Modifier.size(44.dp), shape = RoundedCornerShape(50),
+                FilledIconButton(onClick = onToggle, Modifier.size(38.dp), shape = CircleShape,
                     colors = IconButtonDefaults.filledIconButtonColors(containerColor = Ink, contentColor = Color.White)) {
                     Icon(if (playback.playing) Icons.Outlined.Pause else Icons.Outlined.PlayArrow,
-                        if (playback.playing) "暂停" else "播放", Modifier.size(17.dp))
+                        if (playback.playing) "暂停" else "播放", Modifier.size(15.dp))
                 }
             }
             val progress = if (playback.durationMs > 0) playback.positionMs.toFloat() / playback.durationMs else 0f
@@ -812,38 +904,39 @@ private fun MusicHistoryPanel(tracks: List<MusicTrack>, listens: List<MusicListe
         state.anchor = date; state.resetHistory(); pickerOpen = false
     }
     MusicSectionHeading(musicPeriodTitle(period), "本机记录")
-    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(13.dp)).background(SoftSurface).padding(4.dp),
+    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).border(1.dp, MusicLine, RoundedCornerShape(12.dp)).background(Color.White).padding(3.dp),
         horizontalArrangement = Arrangement.spacedBy(3.dp)) {
         Period.entries.forEach { value ->
             val selected = period == value
-            Box(Modifier.weight(1f).height(44.dp).clip(RoundedCornerShape(10.dp))
-                .background(if (selected) AccentSoft else Color.Transparent)
+            Box(Modifier.weight(1f).height(36.dp).clip(RoundedCornerShape(9.dp))
+                .background(if (selected) MusicAccentSoft else Color.Transparent)
                 .clickable { state.period = value; state.resetHistory() }, contentAlignment = Alignment.Center) {
-                Text(musicPeriodShort(value), color = if (selected) AccentDark else MusicMuted, fontSize = 12.sp,
+                Text(musicPeriodShort(value), color = if (selected) MusicAccentInk else MusicMuted, fontSize = 11.sp,
                     fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal)
             }
         }
     }
-    Row(Modifier.fillMaxWidth().padding(top = 12.dp), horizontalArrangement = Arrangement.spacedBy(7.dp),
-        verticalAlignment = Alignment.CenterVertically) {
+    Row(Modifier.fillMaxWidth().padding(top = 9.dp).clip(RoundedCornerShape(12.dp)).background(MusicSurface).padding(3.dp),
+        horizontalArrangement = Arrangement.spacedBy(3.dp), verticalAlignment = Alignment.CenterVertically) {
         IconButton(onClick = { state.anchor = Statistics.shift(period, anchor, -1); state.resetHistory() },
-            Modifier.size(44.dp).clip(RoundedCornerShape(10.dp)).background(MusicSurface)) {
-            Icon(Icons.Outlined.ChevronLeft, "上一期", Modifier.size(18.dp))
+            Modifier.size(38.dp).clip(RoundedCornerShape(9.dp))) {
+            Icon(Icons.Outlined.ChevronLeft, "上一期", Modifier.size(16.dp))
         }
         TextButton(onClick = { restorePickerFocus = true; pickerOpen = true },
-            Modifier.weight(1f).height(44.dp).focusRequester(pickerFocus), shape = RoundedCornerShape(10.dp),
-            contentPadding = PaddingValues(6.dp)) {
-            Text(musicRangeLabel(period, anchor), color = Ink, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center)
-            Icon(Icons.Outlined.ExpandMore, "选择回顾周期", tint = MusicMuted, modifier = Modifier.size(13.dp))
+            Modifier.weight(1f).height(38.dp).focusRequester(pickerFocus), shape = RoundedCornerShape(9.dp),
+            contentPadding = PaddingValues(5.dp)) {
+            Text(musicRangeLabel(period, anchor), color = Ink, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center)
+            Icon(Icons.Outlined.ExpandMore, "选择回顾周期", tint = MusicMuted, modifier = Modifier.size(12.dp))
         }
         IconButton(onClick = { state.anchor = Statistics.shift(period, anchor, 1); state.resetHistory() }, enabled = !current,
-            modifier = Modifier.size(44.dp).clip(RoundedCornerShape(10.dp)).background(MusicSurface).alpha(if (current) 0.3f else 1f)) {
-            Icon(Icons.Outlined.ChevronRight, "下一期", Modifier.size(18.dp))
+            modifier = Modifier.size(38.dp).clip(RoundedCornerShape(9.dp)).alpha(if (current) 0.3f else 1f)) {
+            Icon(Icons.Outlined.ChevronRight, "下一期", Modifier.size(16.dp))
         }
     }
     if (!current) TextButton(onClick = { state.anchor = today; state.resetHistory() },
-        Modifier.fillMaxWidth().padding(top = 2.dp, bottom = 4.dp).height(34.dp)) { Text("回到${musicCurrentName(period)}", fontSize = 12.sp) }
+        Modifier.fillMaxWidth().padding(top = 1.dp, bottom = 3.dp).height(30.dp)) { Text("回到${musicCurrentName(period)}", fontSize = 10.sp) }
     MusicOverview(summary, comparison, period, current)
+    MusicHistoryHighlight(summary.ranking.firstOrNull()?.track, summary.ranking.firstOrNull()?.plays ?: 0, onPlay)
     MusicSectionHeading("播放趋势", "按收听时长")
     val title = when (period) { Period.DAY -> "逐小时播放时长"; Period.WEEK, Period.MONTH -> "每日播放时长"; Period.YEAR -> "每月播放时长" }
     fun trendLabel(index: Int): String {
@@ -857,12 +950,13 @@ private fun MusicHistoryPanel(tracks: List<MusicTrack>, listens: List<MusicListe
     }
     val positions = if (trend.size <= 7) trend.indices.toList() else List(5) { it * (trend.lastIndex) / 4 }.distinct()
     key(period, anchor) {
-        ScrubBars(trend.map { it.seconds }, ::trendLabel, "最多", "这个周期还没有播放记录", title, 4.dp, valueLabel = ::musicDurationText) {
+        ScrubBars(trend.map { it.seconds }, ::trendLabel, "最多", "这个周期还没有播放记录", title, 4.dp,
+            valueLabel = ::musicDurationText, chartHeight = 116.dp, lineChart = true, lineColor = MusicOrange) {
             PositionedLabels(positions.map { (it + 0.5f) / trend.size to trend[it].label }, Modifier.padding(top = 6.dp))
         }
     }
     Text(if (summary.seconds > 0) "按开始播放时刻汇总；点按、滑动或用方向键查看。" else "这个周期还没有本机播放记录。",
-        color = MusicMuted, fontSize = 12.sp, lineHeight = 22.sp, modifier = Modifier.padding(top = 6.dp, bottom = 12.dp))
+        color = MusicMuted, fontSize = 10.sp, lineHeight = 18.sp, modifier = Modifier.padding(top = 5.dp, bottom = 10.dp))
     val count = minOf(state.rankLimit, summary.ranking.size)
     MusicSectionHeading("常听歌曲排行", if (summary.ranking.isEmpty()) "按播放次数 · 所选周期" else "按播放次数 · 已显示 $count / ${summary.ranking.size} 首")
     HorizontalDivider(color = MusicSongLine)
@@ -893,29 +987,32 @@ private fun MusicHistoryPanel(tracks: List<MusicTrack>, listens: List<MusicListe
 
 @Composable
 private fun MusicOverview(summary: MusicSummary, comparison: Comparison, period: Period, current: Boolean) {
-    Column(Modifier.fillMaxWidth().padding(top = 16.dp).clip(RoundedCornerShape(14.dp)).background(AccentSoft)
-        .padding(horizontal = 18.dp, vertical = 16.dp)) {
-        Text("${if (current) musicCurrentName(period) else "所选周期"}收听", color = AccentDark, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-        Row(Modifier.padding(top = 2.dp), verticalAlignment = Alignment.Bottom) {
-            Text("${(summary.seconds + 30) / 60}", fontSize = 48.sp, lineHeight = 53.sp, letterSpacing = (-0.96).sp,
-                fontWeight = FontWeight.Light, color = Ink, style = NumeralStyle)
-            Text(" 分钟", color = AccentDark, fontSize = 12.sp, modifier = Modifier.padding(bottom = 6.dp))
-        }
-        if (comparison.current != 0L || comparison.previous != 0L) {
-            val name = if (current) musicPreviousName(period) else musicBeforeName(period)
-            val text = when {
-                comparison.previous == 0L -> "${name}没有记录"
-                comparison.difference == 0L -> "与${name}持平"
-                else -> "比$name${if (comparison.difference > 0) "多" else "少"} ${musicDurationText(abs(comparison.difference))}"
+    val shape = RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp)
+    Column(Modifier.fillMaxWidth().padding(top = 14.dp).clip(shape).border(1.dp, MusicLine, shape)
+        .background(MusicSurface).padding(start = 16.dp, end = 16.dp, top = 14.dp)) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Bottom) {
+            Column(Modifier.weight(1f)) {
+                Text("${if (current) musicCurrentName(period) else "所选周期"}收听", color = MusicMuted, fontSize = 10.sp)
+                Row(Modifier.padding(top = 2.dp), verticalAlignment = Alignment.Bottom) {
+                    Text("${(summary.seconds + 30) / 60}", fontSize = 44.sp, lineHeight = 49.sp, letterSpacing = (-1.2).sp,
+                        fontWeight = FontWeight.Medium, color = Ink, style = NumeralStyle)
+                    Text(" 分钟", color = MusicMuted, fontSize = 10.sp, modifier = Modifier.padding(bottom = 5.dp))
+                }
             }
-            val mark = if (comparison.previous > 0 && comparison.difference != 0L) {
-                if (comparison.difference > 0) "▲ " else "▼ "
-            } else ""
-            Text(mark + text, color = if (comparison.previous > 0 && comparison.difference > 0) AccentDark else MusicMuted, fontSize = 12.sp,
-                modifier = Modifier.padding(top = 4.dp).background(Color.White, RoundedCornerShape(50)).padding(horizontal = 10.dp, vertical = 2.dp))
+            if (comparison.current != 0L || comparison.previous != 0L) {
+                val name = if (current) musicPreviousName(period) else musicBeforeName(period)
+                val text = when {
+                    comparison.previous == 0L -> "${name}没有记录"
+                    comparison.difference == 0L -> "与${name}持平"
+                    else -> "比$name${if (comparison.difference > 0) "多" else "少"}\n${musicDurationText(abs(comparison.difference))}"
+                }
+                Text(text, color = if (comparison.previous > 0 && comparison.difference > 0) MusicAccentInk else MusicMuted,
+                    fontSize = 9.sp, lineHeight = 14.sp, textAlign = TextAlign.End,
+                    modifier = Modifier.padding(bottom = 4.dp).background(Color.White, RoundedCornerShape(7.dp)).padding(horizontal = 7.dp, vertical = 4.dp))
+            }
         }
-        HorizontalDivider(Modifier.padding(top = 14.dp), color = Color(0xFFF1D3C4))
-        Row(Modifier.fillMaxWidth().padding(top = 12.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        HorizontalDivider(Modifier.padding(top = 12.dp), color = MusicLine)
+        Row(Modifier.fillMaxWidth().padding(top = 12.dp, bottom = 14.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             MusicMetric("${summary.plays}", "播放次数", Modifier.weight(1f))
             MusicMetric("${summary.activeDays}", "收听天数", Modifier.weight(1f))
             MusicMetric("${(summary.averageSeconds + 30) / 60}", "活跃日均 / 分钟", Modifier.weight(1f))
@@ -924,10 +1021,29 @@ private fun MusicOverview(summary: MusicSummary, comparison: Comparison, period:
 }
 
 @Composable
+private fun MusicHistoryHighlight(track: MusicTrack?, plays: Int, onPlay: (MusicTrack) -> Unit) {
+    if (track == null) return
+    val shape = RoundedCornerShape(bottomStart = 18.dp, bottomEnd = 18.dp)
+    Row(Modifier.fillMaxWidth().clip(shape).border(1.dp, MusicLine, shape).background(Color.White)
+        .clickable { onPlay(track) }.padding(horizontal = 13.dp, vertical = 11.dp), verticalAlignment = Alignment.CenterVertically) {
+        TrackCoverArt(track, Modifier.size(46.dp), radius = 12.dp)
+        Column(Modifier.weight(1f).padding(horizontal = 10.dp)) {
+            Text("本期主打", color = MusicAccentInk, fontSize = 9.sp)
+            Text(track.title, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(track.artist, color = MusicMuted, fontSize = 9.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        Column(horizontalAlignment = Alignment.End) {
+            Text("$plays 次", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+            Text("播放次数", color = MusicMuted, fontSize = 9.sp)
+        }
+    }
+}
+
+@Composable
 private fun MusicMetric(value: String, label: String, modifier: Modifier) {
     Column(modifier) {
-        Text(value, fontSize = 20.sp, fontWeight = FontWeight.Medium, style = NumeralStyle)
-        Text(label, color = MusicMuted, fontSize = 12.sp, modifier = Modifier.padding(top = 2.dp))
+        Text(value, fontSize = 17.sp, fontWeight = FontWeight.Medium, style = NumeralStyle)
+        Text(label, color = MusicMuted, fontSize = 9.sp, modifier = Modifier.padding(top = 2.dp))
     }
 }
 
@@ -952,14 +1068,14 @@ private fun MusicPeriodPickerSheet(period: Period, anchor: LocalDate, today: Loc
         if (next.year in MUSIC_MIN_YEAR..MUSIC_MAX_YEAR) cursor = next
     }
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true), containerColor = Color.White) {
-        Column(Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Column(Modifier.fillMaxWidth().padding(start = 18.dp, end = 18.dp, bottom = 20.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 IconButton(onClick = { shift(-1) }) { Icon(Icons.Outlined.ChevronLeft, if (period == Period.YEAR) "更早的年份" else if (period == Period.MONTH) "上一年" else "上一月") }
                 Text(when (period) {
                     Period.YEAR -> "${(cursor.year - MUSIC_PICKER_YEARS + 1).coerceAtLeast(MUSIC_MIN_YEAR)}–${cursor.year} 年"
                     Period.MONTH -> "${cursor.year} 年"
                     else -> "${cursor.year} 年 ${cursor.monthValue} 月"
-                }, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center, modifier = Modifier.weight(1f))
+                }, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center, modifier = Modifier.weight(1f))
                 IconButton(onClick = { shift(1) }) { Icon(Icons.Outlined.ChevronRight, if (period == Period.YEAR) "更晚的年份" else if (period == Period.MONTH) "下一年" else "下一月") }
             }
             val future = { date: LocalDate -> Statistics.range(period, date).first > Statistics.range(period, today).first }
@@ -993,7 +1109,7 @@ private fun MusicPeriodPickerSheet(period: Period, anchor: LocalDate, today: Loc
                 dialog.datePicker.minDate = LocalDate.of(MUSIC_MIN_YEAR, 1, 1).atStartOfDay(zone).toInstant().toEpochMilli()
                 dialog.datePicker.maxDate = today.plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli() - 1
                 dialog.show()
-            }, Modifier.fillMaxWidth()) { Text("精确跳到日期…") }
+            }, Modifier.fillMaxWidth().height(40.dp)) { Text("精确跳到日期…", fontSize = 11.sp) }
         }
     }
 }
@@ -1002,19 +1118,19 @@ private data class MusicPickerCell(val title: String, val detail: String, val le
 
 @Composable
 private fun MusicPickerGrid(cells: List<MusicPickerCell>) {
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         cells.chunked(3).forEach { row ->
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 row.forEach { cell ->
-                    val (background, foreground) = heatColors(cell.level)
-                    Column(Modifier.weight(1f).heightIn(min = 60.dp).clip(RoundedCornerShape(12.dp)).background(background)
-                        .border(2.dp, if (cell.selected) Ink else Color.Transparent, RoundedCornerShape(12.dp))
+                    val (background, foreground) = musicHeatColors(cell.level)
+                    Column(Modifier.weight(1f).heightIn(min = 52.dp).clip(RoundedCornerShape(10.dp)).background(background)
+                        .border(2.dp, if (cell.selected) Ink else Color.Transparent, RoundedCornerShape(10.dp))
                         .clickable(enabled = cell.enabled, onClick = cell.onClick)
                         .alpha(if (cell.enabled) 1f else 0.4f)
                         .semantics { contentDescription = "${cell.title}，收听 ${cell.detail}"; stateDescription = if (cell.selected) "已选择" else "" },
                         horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
-                        Text(cell.title, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = foreground)
-                        Text(cell.detail, fontSize = 11.sp, color = foreground.copy(alpha = 0.85f))
+                        Text(cell.title, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = foreground)
+                        Text(cell.detail, fontSize = 9.sp, color = foreground.copy(alpha = 0.85f))
                     }
                 }
                 repeat(3 - row.size) { Spacer(Modifier.weight(1f)) }
@@ -1032,7 +1148,7 @@ private fun MusicPickerCalendar(period: Period, cursor: LocalDate, anchor: Local
     val selectedWeek = Statistics.range(Period.WEEK, anchor).first
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Row(Modifier.fillMaxWidth()) { listOf("一", "二", "三", "四", "五", "六", "日").forEach { day ->
-            Text(day, color = Muted, fontSize = 11.sp, textAlign = TextAlign.Center, modifier = Modifier.weight(1f))
+            Text(day, color = Muted, fontSize = 9.sp, textAlign = TextAlign.Center, modifier = Modifier.weight(1f))
         } }
         weeks.forEach { week ->
             val weekMode = period == Period.WEEK
@@ -1042,29 +1158,29 @@ private fun MusicPickerCalendar(period: Period, cursor: LocalDate, anchor: Local
                 .clickable(enabled = !future(week)) { onPick(week) }
                 .semantics(mergeDescendants = true) { contentDescription = "$week 至 ${week.plusDays(6)}，收听 ${musicDurationText(weekSeconds)}" }
                 .padding(3.dp) else Modifier
-            Row(Modifier.fillMaxWidth().then(rowModifier).alpha(if (weekMode && future(week)) 0.4f else 1f), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            Row(Modifier.fillMaxWidth().then(rowModifier).alpha(if (weekMode && future(week)) 0.4f else 1f), horizontalArrangement = Arrangement.spacedBy(3.dp)) {
                 (0L..6L).forEach { offset ->
                     val date = week.plusDays(offset)
                     val seconds = daily[date] ?: 0L
-                    val (background, foreground) = heatColors(heatLevel(seconds, peak))
+                    val (background, foreground) = musicHeatColors(heatLevel(seconds, peak))
                     val dayModifier = if (weekMode) Modifier else Modifier
                         .border(2.dp, if (date == anchor) Ink else Color.Transparent, RoundedCornerShape(10.dp))
                         .clickable(enabled = !future(date)) { onPick(date) }
                         .semantics { contentDescription = "$date，收听 ${musicDurationText(seconds)}" }
-                    Box(Modifier.weight(1f).height(if (weekMode) 34.dp else 40.dp).clip(RoundedCornerShape(10.dp)).background(background)
+                    Box(Modifier.weight(1f).height(if (weekMode) 31.dp else 36.dp).clip(RoundedCornerShape(9.dp)).background(background)
                         .then(dayModifier)
-                        .border(1.dp, if (date == today) Accent else Color.Transparent, RoundedCornerShape(10.dp))
+                        .border(1.dp, if (date == today) MusicOrange else Color.Transparent, RoundedCornerShape(9.dp))
                         .alpha(if (date.monthValue == cursor.monthValue) 1f else 0.45f), contentAlignment = Alignment.Center) {
-                        Text(date.dayOfMonth.toString(), fontSize = 13.sp, color = foreground)
+                        Text(date.dayOfMonth.toString(), fontSize = 11.sp, color = foreground)
                     }
                 }
             }
         }
-        Row(Modifier.fillMaxWidth().padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text("颜色表示收听时长", color = Muted, fontSize = 11.sp, modifier = Modifier.weight(1f))
-            Text("少", color = Muted, fontSize = 11.sp)
-            (0..4).forEach { level -> Box(Modifier.padding(2.dp).size(12.dp).background(heatColors(level).first, RoundedCornerShape(2.dp))) }
-            Text("多", color = Muted, fontSize = 11.sp)
+        Row(Modifier.fillMaxWidth().padding(top = 5.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text("颜色表示收听时长", color = Muted, fontSize = 9.sp, modifier = Modifier.weight(1f))
+            Text("少", color = Muted, fontSize = 9.sp)
+            (0..4).forEach { level -> Box(Modifier.padding(2.dp).size(10.dp).background(musicHeatColors(level).first, RoundedCornerShape(2.dp))) }
+            Text("多", color = Muted, fontSize = 9.sp)
         }
     }
 }

@@ -128,24 +128,37 @@
             </footer>
           </section>
           <section class="page" id="page-tasks" aria-labelledby="tasks-heading" hidden>
-            <header class="page-header todo-page-header"><div class="todo-title-group"><h2 id="tasks-heading">待办<span class="heading-dot">.</span></h2><button id="task-help" type="button" aria-haspopup="dialog" aria-controls="modal">使用指南</button></div><button class="icon-button green" id="add-task" type="button" aria-label="新增待办" aria-haspopup="dialog" aria-controls="todo-sheet"><svg class="icon"><use href="#i-plus"/></svg></button></header>
-            <div class="task-tabs" aria-label="待办筛选"><button class="selected" type="button" data-filter="pending" aria-pressed="true">待完成 <span id="pending-count">0</span></button><button type="button" data-filter="done" aria-pressed="false">已完成 <span id="done-count">0</span></button><button type="button" data-filter="archived" aria-pressed="false">放下的 <span id="archived-count">0</span></button></div>
-            <label id="task-search-wrap" hidden><span class="sr-only">搜索已完成的事·全部时间</span><input id="task-search" type="search" placeholder="搜索已完成的事·全部时间" aria-label="搜索已完成的事·全部时间" autocomplete="off"></label>
-            <div id="task-history-controls" hidden>
-              <div id="task-month-nav" aria-label="完成记录月份">
-                <button id="task-month-prev" class="icon-button back-button" type="button" aria-label="上一月"><svg class="icon" aria-hidden="true"><use href="#i-arrow"/></svg></button>
-                <button id="task-month-picker" type="button" aria-haspopup="dialog" aria-controls="modal"><span id="task-month-label">本月</span><svg class="icon" aria-hidden="true"><use href="#i-arrow"/></svg></button>
-                <button id="task-month-next" class="icon-button" type="button" aria-label="下一月"><svg class="icon" aria-hidden="true"><use href="#i-arrow"/></svg></button>
-                <button id="task-month-current" type="button">回到本月</button>
+            <header class="page-header todo-page-header"><div class="todo-title-group"><h2 id="tasks-heading"><span id="tasks-heading-label">待办</span><span class="heading-dot">.</span></h2><button id="task-help" type="button" aria-haspopup="dialog" aria-controls="modal">使用指南</button></div><button class="icon-button green" id="add-task" type="button" aria-label="新增待办" aria-haspopup="dialog" aria-controls="todo-sheet"><svg class="icon"><use href="#i-plus"/></svg></button></header>
+            <div class="task-section-switch segmented" role="group" aria-label="待办与习惯"><button id="show-todos" type="button" data-task-section="todos" class="selected" aria-pressed="true">待办</button><button id="show-habits" type="button" data-task-section="habits" aria-pressed="false">习惯</button></div>
+            <div id="todo-view">
+              <div class="task-tabs" aria-label="待办筛选"><button class="selected" type="button" data-filter="pending" aria-pressed="true">待完成 <span id="pending-count">0</span></button><button type="button" data-filter="done" aria-pressed="false">已完成 <span id="done-count">0</span></button><button type="button" data-filter="archived" aria-pressed="false">放下的 <span id="archived-count">0</span></button></div>
+              <label id="task-search-wrap" hidden><span class="sr-only">搜索已完成的事·全部时间</span><input id="task-search" type="search" placeholder="搜索已完成的事·全部时间" aria-label="搜索已完成的事·全部时间" autocomplete="off"></label>
+              <div id="task-history-controls" hidden>
+                <div id="task-month-nav" aria-label="完成记录月份">
+                  <button id="task-month-prev" class="icon-button back-button" type="button" aria-label="上一月"><svg class="icon" aria-hidden="true"><use href="#i-arrow"/></svg></button>
+                  <button id="task-month-picker" type="button" aria-haspopup="dialog" aria-controls="modal"><span id="task-month-label">本月</span><svg class="icon" aria-hidden="true"><use href="#i-arrow"/></svg></button>
+                  <button id="task-month-next" class="icon-button" type="button" aria-label="下一月"><svg class="icon" aria-hidden="true"><use href="#i-arrow"/></svg></button>
+                  <button id="task-month-current" type="button">回到本月</button>
+                </div>
+                <p id="task-history-summary" role="status"></p>
+                <button id="task-undated" type="button" hidden>时间未记录</button>
+                <button id="task-known-history" type="button" hidden>返回按月查看</button>
               </div>
-              <p id="task-history-summary" role="status"></p>
-              <button id="task-undated" type="button" hidden>时间未记录</button>
-              <button id="task-known-history" type="button" hidden>返回按月查看</button>
+              <div class="section-heading todo-list-heading" id="task-list-intro"><h3 id="task-list-heading">留给现在的事</h3><small>小步前进，也很好</small></div>
+              <div id="task-list" class="task-list" aria-label="待办列表"><div class="empty-state"><strong>给想做的事，留个位置</strong><p>添加一件小事，从眼前的一步开始。</p></div></div>
+              <div id="task-history-footer" hidden><button id="task-history-more" type="button">查看更多</button><p id="task-history-count"></p></div>
+              <button class="add-task-inline" id="add-task-inline" type="button" aria-haspopup="dialog" aria-controls="todo-sheet"><svg class="icon"><use href="#i-plus"/></svg>添加一个小目标</button>
             </div>
-            <div class="section-heading todo-list-heading" id="task-list-intro"><h3 id="task-list-heading">留给现在的事</h3><small>小步前进，也很好</small></div>
-            <div id="task-list" class="task-list" aria-label="待办列表"><div class="empty-state"><strong>给想做的事，留个位置</strong><p>添加一件小事，从眼前的一步开始。</p></div></div>
-            <div id="task-history-footer" hidden><button id="task-history-more" type="button">查看更多</button><p id="task-history-count"></p></div>
-            <button class="add-task-inline" id="add-task-inline" type="button" aria-haspopup="dialog" aria-controls="todo-sheet"><svg class="icon"><use href="#i-plus"/></svg>添加一个小目标</button>
+            <div id="habit-view" hidden>
+              <section class="habit-today" aria-labelledby="habit-today-heading">
+                <div class="habit-day-heading"><div><p class="overline" id="habit-date">今天</p><h3 id="habit-today-heading">今天的节奏</h3></div><span class="habit-day-count" id="habit-day-count">0 / 0</span></div>
+                <p class="habit-day-note" id="habit-day-note">只列出今天安排的习惯，按自己的节奏来。</p>
+                <div id="habit-list" class="habit-list" role="list" aria-label="今日习惯"></div>
+                <button class="add-task-inline" id="add-habit-inline" type="button" aria-haspopup="dialog" aria-controls="modal"><svg class="icon"><use href="#i-plus"/></svg>添加一个习惯</button>
+              </section>
+              <button class="habit-review-entry" id="open-habit-review" type="button" aria-haspopup="dialog" aria-controls="modal"><span><strong>月度记录</strong><small>选择一个习惯，看看这个月留下的足迹</small></span><svg class="icon" aria-hidden="true"><use href="#i-arrow"/></svg></button>
+              <p class="data-note">示例习惯仅驻留内存 · 刷新后重置</p>
+            </div>
           </section>
           <section class="page" id="page-diary" aria-labelledby="diary-heading" hidden>
             <div id="diary-home">
@@ -188,7 +201,7 @@
           </section>
           <section class="page" id="page-music" aria-labelledby="music-heading" hidden>
             <header class="music-header" id="music-main-header">
-              <div class="page-header music-title-row"><div><p class="overline">流行歌单与日常收听</p><h2 id="music-heading">声音馆<span class="heading-dot">.</span></h2></div><div class="header-actions"><button class="icon-button music-add-button" id="music-add" type="button" aria-label="导入 B 站音频"><svg class="icon"><use href="#i-plus"/></svg></button></div></div>
+              <div class="page-header music-title-row"><div><p class="overline">今天，从一首喜欢的歌开始</p><h2 id="music-heading">声音馆<span class="heading-dot">.</span></h2></div><div class="header-actions"><button class="icon-button music-add-button" id="music-add" type="button" aria-label="导入 B 站音频"><svg class="icon"><use href="#i-plus"/></svg></button></div></div>
               <label class="music-search"><svg class="icon" aria-hidden="true"><use href="#i-search"/></svg><span class="sr-only">搜索歌名或歌手</span><input id="music-search" type="search" placeholder="搜索歌名或歌手" autocomplete="off"></label>
               <div class="music-tabs" role="tablist" aria-label="音乐分区"><button type="button" role="tab" id="music-tab-recommend" data-music-tab="recommend" aria-controls="music-panel-recommend" aria-selected="true">推荐</button><button type="button" role="tab" id="music-tab-playlists" data-music-tab="playlists" aria-controls="music-panel-playlists" aria-selected="false" tabindex="-1">歌单</button><button type="button" role="tab" id="music-tab-songs" data-music-tab="songs" aria-controls="music-panel-songs" aria-selected="false" tabindex="-1">歌曲</button><button type="button" role="tab" id="music-tab-history" data-music-tab="history" aria-controls="music-panel-history" aria-selected="false" tabindex="-1">回顾</button></div>
             </header>
@@ -218,17 +231,22 @@
             </section>
             <div class="music-body" id="music-tab-content">
               <section id="music-panel-recommend" data-music-panel="recommend" role="tabpanel" aria-labelledby="music-tab-recommend">
-                <section class="music-now music-current-card" aria-labelledby="music-track-title">
-                  <button type="button" class="music-current-open" id="music-current-open"><span class="music-cover tone-one" id="music-current-cover"><svg aria-hidden="true"><use href="#i-cover-wave"/></svg></span><span><small id="music-playing-label">继续播放</small><h3 id="music-track-title">晴天</h3><p class="music-track-meta" id="music-track-artist">周杰伦</p></span></button>
-                  <button type="button" class="music-main-toggle" id="music-main-toggle" aria-label="暂停，界面演示"><svg class="icon"><use id="music-main-toggle-icon" href="#i-pause"/></svg></button>
+                <section class="music-now" aria-labelledby="music-track-title">
+                  <div class="music-current-label"><span><i aria-hidden="true"></i><small id="music-playing-label">继续播放</small></span><small>点击歌曲打开完整播放器</small></div>
+                  <div class="music-current-card">
+                    <button type="button" class="music-current-open" id="music-current-open"><span class="music-cover tone-one" id="music-current-cover"><svg aria-hidden="true"><use href="#i-cover-wave"/></svg></span><span class="music-current-copy"><h3 id="music-track-title">晴天</h3><p class="music-track-meta" id="music-track-artist">周杰伦</p></span></button>
+                    <div class="music-main-transport" aria-label="播放控制"><button type="button" id="music-main-previous" aria-label="上一首"><svg class="icon"><use href="#i-skip-back"/></svg></button><button type="button" class="music-main-toggle" id="music-main-toggle" aria-label="暂停，界面演示"><svg class="icon"><use id="music-main-toggle-icon" href="#i-pause"/></svg></button><button type="button" id="music-main-next" aria-label="下一首"><svg class="icon"><use href="#i-skip-forward"/></svg></button></div>
+                  </div>
+                  <div class="music-main-progress"><input id="music-main-progress" type="range" min="0" max="1000" value="0" step="1" aria-label="当前歌曲播放进度" disabled><div><span id="music-main-position">0:00</span><span id="music-main-duration">0:00</span></div></div>
                 </section>
+
+                <div class="section-heading music-section-heading music-featured-heading"><div><h3>为你精选</h3><p>从当前曲库与最近收听中挑选</p></div><button type="button" class="music-text-button" id="music-featured-refresh">换一批</button></div>
+                <div class="music-featured-shelf" id="music-featured-list" aria-label="精选歌曲，横向滑动浏览"></div>
 
                 <div class="section-heading music-section-heading"><h3>我的歌单</h3><button type="button" class="music-text-button" data-music-open="playlists">全部</button></div>
                 <div class="music-playlist-grid" id="music-playlist-recommend"></div>
                 <p class="music-search-empty" id="music-playlist-recommend-empty" hidden>还没有歌单，可在「歌单」页新建。</p>
 
-                <div class="section-heading music-section-heading music-recent-heading"><h3>最近播放</h3><button type="button" class="music-text-button" data-music-open="songs">全部歌曲</button></div>
-                <div class="music-song-list" id="music-recent-list"></div>
                 <p class="data-note music-data-note">示例歌曲与导入曲目明确区分 · 导入音频可真实播放，刷新后清空</p>
               </section>
 
@@ -264,14 +282,16 @@
                   <div class="statistics-overview music-history-overview">
                     <div class="statistics-total"><span id="music-history-total-label">本周收听</span><div><strong id="music-history-minutes">0</strong><span> 分钟</span></div><p class="statistics-compare" id="music-history-compare" hidden></p></div>
                     <div class="statistics-metrics"><div><strong id="music-history-plays">0</strong><span>播放次数</span></div><div><strong id="music-history-days">0</strong><span>收听天数</span></div><div><strong id="music-history-average">0</strong><span>活跃日均 / 分钟</span></div></div>
-                    <small class="statistics-source-note">示例与本次真实收听记录 · 刷新后重置</small>
+                    <small class="statistics-source-note">示例＋本次真实 · 刷新重置</small>
                   </div>
+                  <button type="button" class="music-history-highlight" id="music-history-highlight" hidden><span class="music-cover tone-one" id="music-history-highlight-cover"><svg aria-hidden="true"><use href="#i-cover-wave"/></svg></span><span class="music-history-highlight-copy"><small>本期主打</small><strong id="music-history-highlight-title"></strong><span id="music-history-highlight-artist"></span></span><span class="music-history-highlight-value"><strong id="music-history-highlight-plays"></strong><small>播放次数</small></span></button>
                 </section>
                 <section class="music-history-section" aria-labelledby="music-history-trend-heading">
                   <div class="section-heading music-section-heading"><h3 id="music-history-trend-heading">播放趋势</h3><small>按收听时长</small></div>
                   <div class="chart-head"><h4 id="music-history-trend-title">每周播放时长</h4><p class="chart-readout" id="music-history-trend-readout" aria-hidden="true"></p></div>
                   <div class="statistics-chart music-history-chart" id="music-history-trend" role="slider" tabindex="0" aria-label="播放时长趋势，点按或左右方向键查看" aria-valuemin="0" aria-valuemax="0" aria-valuenow="0"></div>
                   <div class="statistics-axis" id="music-history-axis" aria-hidden="true"></div>
+                  <details class="music-history-trend-data"><summary>查看趋势数据表</summary><div class="music-history-table-scroll"><table><thead><tr><th scope="col">时间</th><th scope="col">收听时长</th></tr></thead><tbody id="music-history-trend-table"></tbody></table></div></details>
                   <p class="data-note" id="music-history-trend-note"></p>
                 </section>
                 <section class="music-history-section" aria-labelledby="music-history-ranking-heading">

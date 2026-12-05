@@ -26,6 +26,9 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
@@ -318,7 +321,8 @@ private suspend fun PointerInputScope.scrubIndex(count: Int, onIndex: (Int) -> U
 /** 可交互柱状图：默认读数为峰值，点按或滑动后显示所选一列，其余柱子变淡。valueLabel 默认按秒显示时长，求职复盘传次数。 */
 @Composable
 internal fun ScrubBars(values: List<Long>, labelFor: (Int) -> String, defaultPrefix: String, emptyText: String, title: String, gap: Dp,
-    valueLabel: (Long) -> String = ::minutesLabel, chartHeight: Dp = 124.dp, axis: @Composable () -> Unit) {
+    valueLabel: (Long) -> String = ::minutesLabel, chartHeight: Dp = 124.dp, lineChart: Boolean = false,
+    lineColor: Color = Accent, axis: @Composable () -> Unit) {
     var selected by remember(values) { mutableStateOf<Int?>(null) }
     val peak = values.maxOrNull() ?: 0L
     val index = selected ?: values.indexOf(peak).takeIf { peak > 0 && it >= 0 }
@@ -329,10 +333,11 @@ internal fun ScrubBars(values: List<Long>, labelFor: (Int) -> String, defaultPre
     }
     Column {
         Row(Modifier.fillMaxWidth().padding(bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text(title, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
-            Text(readout, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = AccentDark, textAlign = TextAlign.End)
+            Text(title, fontSize = if (lineChart) 11.sp else 13.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+            Text(readout, fontSize = if (lineChart) 11.sp else 13.sp, fontWeight = FontWeight.SemiBold,
+                color = if (lineChart) Ink else AccentDark, textAlign = TextAlign.End)
         }
-        Text(if (peak > 0) valueLabel(peak) else "", fontSize = 11.sp, color = Muted, modifier = Modifier.align(Alignment.End))
+        Text(if (peak > 0) valueLabel(peak) else "", fontSize = if (lineChart) 9.sp else 11.sp, color = Muted, modifier = Modifier.align(Alignment.End))
         Canvas(Modifier.fillMaxWidth().height(chartHeight)
             .pointerInput(values) { scrubIndex(values.size) { selected = it } }
             .onKeyEvent { event ->
@@ -361,6 +366,32 @@ internal fun ScrubBars(values: List<Long>, labelFor: (Int) -> String, defaultPre
             drawLine(Color(0xFFF4F4F4), Offset(0f, size.height / 2), Offset(size.width, size.height / 2), 1.dp.toPx())
             if (values.isEmpty()) return@Canvas
             val cell = size.width / values.size
+            if (lineChart) {
+                val points = values.mapIndexed { position, value ->
+                    Offset((position + 0.5f) * cell, size.height * (1f - value.toFloat() / peak.coerceAtLeast(1L).toFloat()))
+                }
+                val linePath = Path().apply {
+                    points.forEachIndexed { position, point -> if (position == 0) moveTo(point.x, point.y) else lineTo(point.x, point.y) }
+                }
+                val areaPath = Path().apply {
+                    moveTo(points.first().x, size.height)
+                    points.forEach { lineTo(it.x, it.y) }
+                    lineTo(points.last().x, size.height)
+                    close()
+                }
+                drawPath(areaPath, lineColor.copy(alpha = 0.09f))
+                drawPath(linePath, lineColor, style = Stroke(width = 2.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round))
+                val end = points.last()
+                drawCircle(Color.White, 6.dp.toPx(), end)
+                drawCircle(lineColor, 4.dp.toPx(), end)
+                selected?.let {
+                    val point = points[it]
+                    drawLine(Muted.copy(alpha = 0.45f), Offset(point.x, 0f), Offset(point.x, size.height), 1.dp.toPx())
+                    drawCircle(Color.White, 6.dp.toPx(), point)
+                    drawCircle(lineColor, 4.dp.toPx(), point)
+                }
+                return@Canvas
+            }
             val spacing = gap.toPx().coerceAtMost(cell * 0.5f)
             values.forEachIndexed { position, value ->
                 val height = maxOf(2.dp.toPx(), if (peak > 0) size.height * value / peak else 0f)

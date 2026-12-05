@@ -60,6 +60,7 @@ import java.time.YearMonth
 import java.time.ZoneId
 
 internal enum class Screen { PROJECTS, TIMER, TODOS, DIARY, MUSIC, STATISTICS, USAGE, SETTINGS, JOB_ASSIST }
+internal enum class TaskSection { TODOS, HABITS }
 
 internal object TodoUiLimits {
     const val FINISH_HOLD_MS = 680L
@@ -96,6 +97,9 @@ internal data class TodoUndoEntry(val change: TodoChange, val label: String, val
 
 @Stable
 internal class TodoUiState {
+    @set:JvmName("assignSection")
+    var section by mutableStateOf(TaskSection.TODOS)
+    var habitListState by mutableStateOf(LazyListState())
     @set:JvmName("assignFilter")
     var filter by mutableStateOf(TodoFilter.PENDING)
     var month by mutableStateOf(YearMonth.now())
@@ -118,6 +122,7 @@ internal class TodoUiState {
     }
     fun view(): TodoViewState = views.getOrPut(viewKey()) { TodoViewState() }
     fun setFilter(value: TodoFilter) { filter = value; openSwipeId = null }
+    fun setSection(value: TaskSection) { section = value; openSwipeId = null }
     fun search(value: String) {
         if (query == value) return
         views.remove("search")
@@ -158,6 +163,7 @@ internal class TodoUiState {
         }
     }
     fun clear() {
+        section = TaskSection.TODOS; habitListState = LazyListState()
         filter = TodoFilter.PENDING; month = YearMonth.now(); query = ""; undated = false; openSwipeId = null
         views.clear(); expanded.clear(); undo.clear(); finishing.clear(); justSaved = null
     }
@@ -170,6 +176,7 @@ class NativeUiModel : ViewModel() {
     var dialogId by mutableStateOf("")
     var busy by mutableStateOf(false)
     internal val todos = TodoUiState()
+    internal var habitReviewId by mutableStateOf<String?>(null)
     internal val diary = DiaryUiState()
     internal val music = MusicUiState()
     private val todoAnimations = mutableMapOf<String, Job>()
@@ -220,7 +227,7 @@ class NativeUiModel : ViewModel() {
         todos.openSwipeId = null
         val filter = when { change.before.archived -> TodoFilter.ARCHIVED; change.before.done -> TodoFilter.DONE; else -> TodoFilter.PENDING }
         todos.undo += TodoUndoEntry(change, if (!change.before.done && change.after?.done == true) "已完成" else label, filter, history)
-        if (!celebrate || change.before.done || change.after?.done != true || todos.reduceMotion || screen != Screen.TODOS || todos.filter != TodoFilter.PENDING) return
+        if (!celebrate || change.before.done || change.after?.done != true || todos.reduceMotion || screen != Screen.TODOS || todos.section != TaskSection.TODOS || todos.filter != TodoFilter.PENDING) return
         val feedback = TodoFinish(++todoAnimationToken, SystemClock.elapsedRealtime())
         todos.finishing[id] = feedback
         todoAnimations[id] = viewModelScope.launch {
@@ -239,6 +246,7 @@ class NativeUiModel : ViewModel() {
         todoAnimations.values.toList().forEach { it.cancel() }
         todoAnimations.clear()
         todos.clear()
+        habitReviewId = null
         TodoDrafts.clear()
     }
     fun perform(action: suspend () -> Unit) {
@@ -589,9 +597,17 @@ fun FocusApp(repository: FocusRepository, ui: NativeUiModel = viewModel(), quick
                         { if (currentProject != null) sendTimer(TimerServiceCommands.START) }, { sendTimer(TimerServiceCommands.PAUSE) }, { sendTimer(TimerServiceCommands.RESUME) }, { sendTimer(TimerServiceCommands.FINISH) }, { ui.open("finish-early") }, { ui.open("discard") }, { startBreak(false) }, { startBreak(true) })
                     Screen.TODOS -> TodosScreen(
                         state = state, ui = ui.todos, today = today, now = System.currentTimeMillis(), busy = ui.busy,
-                        onCreate = { editTodo(null) }, onEdit = ::editTodo,
+                        onCreate = { if (ui.todos.section == TaskSection.HABITS) ui.open("habit") else editTodo(null) }, onEdit = ::editTodo,
                         onDetails = { ui.todos.openSwipeId = null; ui.open("todo-detail", it.id) },
                         onComplete = { todo -> changeTodo("已完成", celebrate = true) { repository.completeTodo(todo.id) } },
+                        onHabitToggle = { habit, done -> ui.perform {
+                            repository.setHabitCheckin(habit.id, today, done)
+                            ui.message(if (done) "已记下今天的「${habit.title}」。" else "已撤销今天的「${habit.title}」。")
+                        } },
+                        onHabitReview = { id ->
+                            val selected = id.ifBlank { ui.habitReviewId.orEmpty() }.ifBlank { state.habits.first().id }
+                            ui.habitReviewId = selected; ui.open("habit-review", selected)
+                        },
                         onToggleStep = { todo, step -> changeTodo(if (step.done) "已退回一步" else "走过了一步", celebrate = true) { repository.toggleTodoStep(todo.id, step.id) } },
                         onRenew = { todo -> changeTodo("已续到今天") { repository.renewTodo(todo.id) } },
                         onArchive = { todo -> changeTodo("已放下") { repository.archiveTodo(todo.id, true) } },
@@ -667,7 +683,7 @@ fun FocusApp(repository: FocusRepository, ui: NativeUiModel = viewModel(), quick
                         onToggleHide = { ui.hideAmounts = !ui.hideAmounts }, onAssets = { ui.open("assets") },
                         onUpdate = { ui.open("asset-update") }, onAddAccount = { ui.open("asset-account") },
                         onWish = { id -> ui.open("wish", id) },
-                        onLife = { page -> if (page == Screen.TODOS) ui.todos.setFilter(TodoFilter.DONE); ui.screen = page },
+                        onLife = { page -> if (page == Screen.TODOS) { ui.todos.setSection(TaskSection.TODOS); ui.todos.setFilter(TodoFilter.DONE) }; ui.screen = page },
                         actions = ProfileActions(::requestNotifications, { context.startActivity(usageMonitor.permissionIntent()) },
                             { context.startActivity(TimerAlarmScheduler.permissionIntent(context)) }, {
                                 ui.perform { ui.pendingExport = repository.exportBackup(); jsonLauncher.launch("专注助手备份_${LocalDate.now()}.json") }
@@ -717,6 +733,7 @@ fun FocusApp(repository: FocusRepository, ui: NativeUiModel = viewModel(), quick
         val dialogProject = ui.pendingProject ?: state.projects.find { it.id == ui.dialogId }
         val session = state.sessions.find { it.id == ui.dialogId }
         val dialogTodo = state.todos.find { it.id == ui.dialogId }
+        val dialogHabit = state.habits.find { it.id == ui.dialogId } ?: state.habits.firstOrNull()
         val dialogJob = state.jobOpportunities.find { it.id == ui.dialogId }
         when (ui.dialog) {
             "music-source" -> MusicSourceDialog({ ui.close() }, {
@@ -828,6 +845,19 @@ fun FocusApp(repository: FocusRepository, ui: NativeUiModel = viewModel(), quick
                         if (!stay) ui.screen = Screen.PROJECTS
                     }
                 }
+            }
+            "habit" -> HabitEditorDialog(today, ui.busy, { ui.close() }) { habit ->
+                ui.perform {
+                    repository.saveHabit(habit)
+                    ui.habitReviewId = habit.id
+                    ui.close()
+                    ui.message(if (HabitRules.isScheduled(habit, today)) "已添加「${habit.title}」，今天就可以开始。" else "已添加「${habit.title}」，下个安排日会出现在这里。")
+                }
+            }
+            "habit-review" -> {
+                if (dialogHabit == null) InformationDialog("先添加一个习惯", listOf("之后就能在这里回看每一次打卡。"), { ui.close() })
+                else HabitReviewDialog(state.habits, state.habitLogs, dialogHabit.id, today,
+                    onSelectHabit = { id -> ui.habitReviewId = id; ui.dialogId = id }, onDismiss = { ui.close() })
             }
             "todo" -> {
                 if (dialogTodo == null && ui.dialogId.isNotEmpty()) InformationDialog("这件事已不在清单中", listOf("待办可能已在其他窗口删除，请返回清单查看。"), { ui.close() })
@@ -1076,7 +1106,7 @@ fun FocusApp(repository: FocusRepository, ui: NativeUiModel = viewModel(), quick
             "restore-confirm" -> {
                 val backup = ui.pendingBackup
                 if (backup == null) InformationDialog("重新选择备份", listOf("备份预览已失效，请重新选择文件。未修改任何本地数据。"), { ui.close() })
-                else ConfirmDialog("确认覆盖本机数据？", "备份包含 ${backup.projects.size} 个项目、${backup.todos.size} 个待办、${backup.sessions.size} 次专注和 ${backup.progress.size} 条进度。恢复会替换当前数据，不合并。建议先导出当前备份。日记与资产不在备份范围内，恢复不会改动它们。", ui.busy, { ui.pendingBackup = null; ui.close() }) {
+                else ConfirmDialog("确认覆盖本机数据？", "备份包含 ${backup.projects.size} 个项目、${backup.todos.size} 个待办、${backup.habits.size} 个习惯、${backup.habitLogs.size} 次习惯打卡、${backup.sessions.size} 次专注和 ${backup.progress.size} 条进度。恢复会替换当前数据，不合并。建议先导出当前备份。日记与资产不在备份范围内，恢复不会改动它们。", ui.busy, { ui.pendingBackup = null; ui.close() }) {
                     ui.perform { repository.restoreBackup(backup); ProgressDrafts.clear(appContext); ProjectDrafts.clear(); ui.clearTodoUi(); ui.pendingBackup = null; ui.projectId = null; ui.close(); ui.message("备份已恢复。"); refresh++ }
                 }
             }

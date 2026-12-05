@@ -1915,3 +1915,39 @@ test("智联投递建档进入已发简历阶段、标注来源，并计入复�
   assert.equal(summary.funnel.contacted, 2);
   assert.equal(summary.funnel.resumes, 1);
 });
+
+test("习惯原型：重复规则、单日打卡、七天轨迹与月历使用本地日期", () => {
+  const { validateHabit, habitFrequency, isHabitScheduled, habitChecked, setHabitCheckin, habitWeek, habitMonth, habitDaySummary } = require("./model.js");
+  const now = new Date(2026, 11, 2, 12);
+  const daily = { id: "daily", createdAt: "2026-11-01", ...validateHabit({ title: " 阅读几页书 ", category: "个人成长", frequency: "daily" }) };
+  const weekly = { id: "weekly", createdAt: "2026-11-01", ...validateHabit({ title: "散步", category: "生活", frequency: "weekly", weekdays: [2, 0, 2] }) };
+  assert.equal(daily.title, "阅读几页书");
+  assert.deepEqual(weekly.weekdays, [0, 2]);
+  assert.equal(habitFrequency(weekly), "每周一、三");
+  assert.throws(() => validateHabit({ title: "", category: "生活", frequency: "daily" }), /习惯名称/);
+  assert.throws(() => validateHabit({ title: "散步", category: "生活", frequency: "weekly", weekdays: [] }), /至少/);
+  assert.equal(isHabitScheduled(weekly, "2026-12-02"), true);
+  assert.equal(isHabitScheduled(weekly, "2026-12-03"), false);
+  assert.equal(isHabitScheduled({ ...weekly, createdAt: "2026-12-03" }, "2026-12-02"), false);
+
+  let logs = setHabitCheckin(weekly, [], "2026-12-02", true, now);
+  assert.equal(habitChecked(logs, weekly.id, "2026-12-02"), true);
+  assert.strictEqual(setHabitCheckin(weekly, logs, "2026-12-02", true, new Date(2026, 11, 2, 13)), logs);
+  assert.throws(() => setHabitCheckin(daily, logs, "2026-12-03", true, now), /提前/);
+  assert.throws(() => setHabitCheckin(weekly, logs, "2026-12-01", true, now), /没有这个习惯/);
+  const week = habitWeek(weekly, logs, now);
+  assert.equal(week.length, 7);
+  assert.equal(week.at(-1).date, "2026-12-02");
+  assert.equal(week.at(-1).done, true);
+  assert.equal(week.at(-1).today, true);
+  assert.equal(week.at(-2).scheduled, false);
+
+  const month = habitMonth(weekly, logs, "2026-12", now);
+  assert.equal(month.cells.length, 35);
+  assert.equal(month.cells[0], null);
+  assert.equal(month.cells.find(day => day?.date === "2026-12-02").done, true);
+  assert.equal(month.completed, 1);
+  assert.deepEqual(habitDaySummary([daily, weekly], logs, now), { total: 2, completed: 1 });
+  logs = setHabitCheckin(weekly, logs, "2026-12-02", false, now);
+  assert.equal(habitChecked(logs, weekly.id, "2026-12-02"), false);
+});

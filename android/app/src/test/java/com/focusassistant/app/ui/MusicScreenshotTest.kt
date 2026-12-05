@@ -87,12 +87,20 @@ class MusicScreenshotTest {
         capture("music-empty")
         compose.onNodeWithText("还没有本机歌曲").assertExists()
         compose.onNodeWithText("晴天").assertDoesNotExist()
-        compose.onNodeWithText("还没有收听记录").assertExists()
+        compose.onNodeWithText("曲库还是空的").assertExists()
     }
 
     @Test fun recommendationAndLibraryTabsUsePrototypeDensity() {
-        val state = MusicUiState().apply { selectedTrackId = "track-0" }
+        val state = MusicUiState().apply {
+            selectedTrackId = "track-0"
+            playback = MusicPlaybackSnapshot("track-0", true, 42_000, 200_000,
+                tracks.map { it.id }, MusicPlayMode.REPEAT_ALL, connected = true)
+        }
         render(state)
+        compose.onNodeWithText("0:42").assertExists()
+        compose.onNodeWithText("3:20").assertExists()
+        compose.onNodeWithText("换一批").performClick()
+        compose.runOnIdle { assertEquals(6, state.featuredOffset) }
         capture("music-recommend")
         compose.onNodeWithText("歌单").performClick()
         capture("music-playlists")
@@ -100,6 +108,16 @@ class MusicScreenshotTest {
         capture("music-songs")
         compose.onNodeWithText("推荐").performClick()
         compose.runOnIdle { assertEquals(MusicTab.RECOMMEND, state.tab) }
+    }
+
+    @Test fun songsTabDoesNotComposeOffscreenTracks() {
+        val manyTracks = (0 until 160).map { index -> MusicTrack("lazy-$index", "懒加载歌曲$index", "测试歌手", 200L + index) }
+        val state = MusicUiState().apply { tab = MusicTab.SONGS }
+        compose.setContent {
+            FocusTheme { MusicScreen(manyTracks, emptyList(), emptyList(), state, today) }
+        }
+        compose.onNodeWithText("懒加载歌曲0").assertIsDisplayed()
+        compose.onNodeWithText("懒加载歌曲159").assertDoesNotExist()
     }
 
     @Test fun immersivePlayerShowsRealProgressAndReturnsToLibrary() {

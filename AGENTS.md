@@ -3,7 +3,7 @@
 - 用户已确认原型与原生开发范围（含日记模块，见 `rules/diary.md`）。根目录保留「专注助手」浏览器原型，`android/` 是 Kotlin + Compose 原生工程；下文涉及 DOM 和内存示例数据的规则仅适用于浏览器原型。Android 使用本机真实数据，不得用示例数据替代未授权或缺失记录。
 - 浏览器原型与 Android 原生页面必须保持功能、信息层级、交互方式和关键状态同步；改动任一端时要对照另一端并完成同步。用户明确要求先改一端并等待确认时，该轮可暂不同步，但确认后须补齐另一端，不能将阶段性单端实现视为完成。
 - 运行界面没有第三方依赖、远程资源或构建步骤。使用现代 Edge / Chrome，直接打开 `index.html` 即可。
-- `model.js` 是可独立测试的计时与待办模型；`app.js` 负责 DOM 交互；`styles.css` 负责响应式界面。
+- `model.js` 是可独立测试的计时、待办与习惯模型；`app.js` 负责 DOM 交互；`styles.css` 负责响应式界面。
 - 所有原型数据仅驻留内存，刷新恢复示例。备份、权限、系统通知、用时统计与自动化执行不得描述为已接入真实手机。
 - 动态用户文本使用 `textContent`，不得使用 HTML 字符串注入。浏览器计时使用可注入的单调时钟，不把原型计时当成 Android 后台服务。
 - 用户选定白底暖橙与中性灰，不使用绿色主题；CSS 兼容变量 `--green` 等只是旧名称，实际值应引用暖橙强调色。
@@ -18,6 +18,7 @@
 | --- | --- |
 | 专注首页、计时页、项目编辑、专注记录与进度 | `rules/focus.md` |
 | 待办（发酵、小步、已完成、搜索、编辑面板、左滑删除） | `rules/todo.md` |
+| 习惯（打卡、周期、七日轨迹、月度节奏带与年月选择） | `rules/habit.md` |
 | 专注统计页与导出 | `rules/statistics.md` |
 | 声音馆 / 音乐（浏览器 + Android） | `rules/music.md` |
 | 用时页（浏览器 + Android） | `rules/usage.md` |
@@ -44,8 +45,8 @@
 
 ## 代码位置
 
-- 规则与纯函数集中在 `android/app/src/main/java/com/focusassistant/app/domain/`：`Todos.kt`（发酵分档与分组）、`TimerEngine.kt`（计时）、`Statistics.kt`（统计口径）、`Models.kt`（数据类与 `Validation`）。改规则优先改这里，单测也挂在这一层。
-- 界面在 `ui/`：`Screens.kt` 是各屏正文，`UiSupport.kt` 是弹窗、主题色与共用组件，`FocusApp.kt` 负责导航接线和 `when (ui.dialog)` 的弹窗分发。改一个功能通常要同时动这三个文件。
+- 规则与纯函数集中在 `android/app/src/main/java/com/focusassistant/app/domain/`：`Todos.kt`（发酵分档与分组）、`Habits.kt`（习惯频率、打卡与月度规则）、`TimerEngine.kt`（计时）、`Statistics.kt`（统计口径）、`Models.kt`（数据类与 `Validation`）。改规则优先改这里，单测也挂在这一层。
+- 界面在 `ui/`：`Screens.kt` 是各屏正文，`UiSupport.kt` 是弹窗、主题色与共用组件，`FocusApp.kt` 负责导航接线和 `when (ui.dialog)` 的弹窗分发；习惯列表与弹层分别在 `HabitScreens.kt`、`HabitDialogs.kt`。改一个功能通常要同时动这些接线文件。
 - 持久化在 `data/`：`FocusRepository.kt` 是唯一写入口，Room 定义在 `FocusDatabase.kt`，备份编解码在 `BackupCodec.kt`。
 - 系统能力在 `platform/`：前台服务、通知、闹钟、用时读取。
 - 浏览器原型只有根目录的 `model.js`（可测纯模型）、`app.js`（DOM）、`styles.css`。

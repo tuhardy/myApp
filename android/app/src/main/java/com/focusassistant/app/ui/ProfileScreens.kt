@@ -403,7 +403,7 @@ private fun SettingsGroup(state: AppState, notificationAllowed: Boolean, exactAl
         SettingItem(Icons.Outlined.Notifications, "通知提醒", if (notificationAllowed) "已开启 · 管理系统通知" else "未开启 · 结束与超时提醒可能不可见", actions.onNotifications),
         SettingItem(Icons.Outlined.Alarm, "精确闹钟", if (exactAllowed) "已允许 · 管理系统授权" else "未允许 · 后台到时提醒可能延迟", actions.onExactAlarm),
         SettingItem(Icons.Outlined.QueryStats, "使用情况访问", if (usageAllowed) "已允许 · 读取应用前台用时" else "未允许 · 无法读取手机用时", actions.onUsagePermission),
-        SettingItem(Icons.Outlined.Backup, "导出完整备份", "项目、待办、专注、进度与偏好；不含日记和资产", actions.onBackup),
+        SettingItem(Icons.Outlined.Backup, "导出完整备份", "项目、待办、习惯、专注、进度与偏好；不含日记和资产", actions.onBackup),
         SettingItem(Icons.Outlined.Restore, "从文件恢复", "需先确认，当前计时须先结束；不改动日记和资产", actions.onRestore)
     )
     Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(17.dp)).background(Color.White).border(1.dp, Line, RoundedCornerShape(17.dp)).padding(horizontal = 13.dp)) {

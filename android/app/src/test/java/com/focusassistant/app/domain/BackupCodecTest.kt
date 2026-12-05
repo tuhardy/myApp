@@ -33,7 +33,7 @@ class BackupCodecTest {
         JSONObject.NULL, JSONObject().put("broken", true), org.json.JSONArray().put("broken")
     )
     private fun reencode(data: BackupData) = JSONObject(BackupCodec.encode(
-        AppState(data.projects, data.todos, data.sessions, data.progress, data.settings)))
+        AppState(data.projects, data.todos, data.sessions, data.progress, data.settings, habits = data.habits, habitLogs = data.habitLogs)))
 
     @Test fun completeBackupRoundTripPreservesImmutableHistoryAndSettings() {
         val expected = state()
@@ -68,6 +68,28 @@ class BackupCodecTest {
             }
         }
     }
+    @Test fun habitsRoundTripAndLegacyBackupsRemainEmpty() {
+        val habit = Habit("h", "阅读", "个人成长", HabitFrequency.WEEKLY, listOf(0, 2), "2026-01-01")
+        val log = HabitLog("h", "2026-12-02", 1000)
+        val restored = BackupCodec.decode(BackupCodec.encode(state().copy(habits = listOf(habit), habitLogs = listOf(log))))
+        assertEquals(listOf(habit), restored.habits)
+        assertEquals(listOf(log), restored.habitLogs)
+        assertEquals(restored, BackupCodec.decode(reencode(restored).toString()))
+        val legacy = root().apply { remove("habits"); remove("habitLogs") }
+        val old = BackupCodec.decode(legacy.toString())
+        assertTrue(old.habits.isEmpty() && old.habitLogs.isEmpty())
+    }
+
+    @Test fun duplicateDanglingAndInvalidHabitLogsAreRejected() {
+        val habit = Habit("h", "阅读", "个人成长", createdAt = "2026-01-01")
+        val log = HabitLog("h", "2026-12-02", 1000)
+        val root = JSONObject(BackupCodec.encode(state().copy(habits = listOf(habit), habitLogs = listOf(log))))
+        rejected(JSONObject(root.toString()).also { it.getJSONArray("habitLogs").put(JsonCodec.habitLog(log)) })
+        rejected(JSONObject(root.toString()).also { it.getJSONArray("habitLogs").getJSONObject(0).put("habitId", "missing") })
+        rejected(JSONObject(root.toString()).also { it.getJSONArray("habitLogs").getJSONObject(0).put("date", "2026-02-30") })
+        rejected(JSONObject(root.toString()).also { it.getJSONArray("habits").getJSONObject(0).put("weekdays", org.json.JSONArray().put(1.5)) })
+    }
+
     @Test fun musicPlaylistJsonPreservesOrderAndBackupDoesNotContainLocalPlaylists() {
         val playlist = MusicPlaylist("playlist", "通勤", listOf("b", "a"))
         assertEquals(playlist, JsonCodec.readMusicPlaylist(JSONObject(JsonCodec.musicPlaylist(playlist).toString())))
@@ -206,7 +228,7 @@ class BackupCodecTest {
     }
     @Test fun emptyBackupIsValidAndContainsNoSampleData() {
         val backup = BackupCodec.decode(BackupCodec.encode(AppState()))
-        assertTrue(backup.projects.isEmpty() && backup.sessions.isEmpty() && backup.progress.isEmpty() && backup.todos.isEmpty())
+        assertTrue(backup.projects.isEmpty() && backup.sessions.isEmpty() && backup.progress.isEmpty() && backup.todos.isEmpty() && backup.habits.isEmpty() && backup.habitLogs.isEmpty())
     }
     @Test fun activeTimerIsNeverExported() {
         val active = TimerEngine.start(project, "active", 1000, 1000, 1)

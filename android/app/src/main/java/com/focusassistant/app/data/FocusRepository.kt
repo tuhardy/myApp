@@ -26,7 +26,7 @@ import org.json.JSONObject
 class FocusRepository(context: Context, scope: CoroutineScope) {
     private val appContext = context.applicationContext
     private val database = Room.databaseBuilder(appContext, FocusDatabase::class.java, "focus-assistant.db")
-        .addMigrations(FocusDatabase.MIGRATION_1_2, FocusDatabase.MIGRATION_2_3, FocusDatabase.MIGRATION_3_4, FocusDatabase.MIGRATION_4_5, FocusDatabase.MIGRATION_5_6, FocusDatabase.MIGRATION_6_7, FocusDatabase.MIGRATION_7_8, FocusDatabase.MIGRATION_8_9)
+        .addMigrations(FocusDatabase.MIGRATION_1_2, FocusDatabase.MIGRATION_2_3, FocusDatabase.MIGRATION_3_4, FocusDatabase.MIGRATION_4_5, FocusDatabase.MIGRATION_5_6, FocusDatabase.MIGRATION_6_7, FocusDatabase.MIGRATION_7_8, FocusDatabase.MIGRATION_8_9, FocusDatabase.MIGRATION_9_10)
         .enableMultiInstanceInvalidation().build()
     private val dao = database.dao()
     private val mutex = Mutex()
@@ -127,6 +127,26 @@ class FocusRepository(context: Context, scope: CoroutineScope) {
             current.copy(todos = todos)
         }
         return restored
+    }
+    suspend fun saveHabit(habit: Habit, existing: Boolean = false) {
+        mutate { current ->
+            val previous = current.habits.find { it.id == habit.id }
+            require(!existing || previous != null) { "这个习惯已被删除，未保存修改" }
+            val stored = HabitRules.normalized(habit.copy(
+                id = previous?.id ?: habit.id.ifBlank { id() },
+                createdAt = previous?.createdAt ?: habit.createdAt.ifBlank { today().toString() },
+            ))
+            Validation.habit(stored)
+            current.copy(habits = upsert(current.habits, stored) { it.id })
+        }
+    }
+    suspend fun setHabitCheckin(habitId: String, day: java.time.LocalDate, done: Boolean) {
+        mutate { current ->
+            val habit = current.habits.find { it.id == habitId } ?: error("这个习惯已被删除")
+            val logs = HabitRules.setCheckin(habit, current.habitLogs, day, done, today(), System.currentTimeMillis())
+            if (done && !HabitRules.checked(current.habitLogs, habitId, day)) Validation.habitLog(logs.last())
+            current.copy(habitLogs = logs)
+        }
     }
     private suspend fun updateTodo(id: String, change: (Todo) -> Todo?): TodoChange? {
         var result: TodoChange? = null
@@ -333,7 +353,7 @@ class FocusRepository(context: Context, scope: CoroutineScope) {
             mutate { current ->
                 require(current.timer == null) { "请先结束或确认放弃当前计时，再恢复备份" }
                 // 现有备份不含日记与资产：恢复时原样保留本机记录，不能因为备份里没有而清空。
-                AppState(backup.projects.toList(), backup.todos.toList(), backup.sessions.map { it.copy(progressPrompted = true, segments = it.segments.toList()) }, backup.progress.toList(), backup.settings, loading = false, diaries = current.diaries, diaryDrafts = current.diaryDrafts, assets = current.assets, jobOpportunities = current.jobOpportunities, autoApply = current.autoApply, musicTracks = current.musicTracks, musicListens = current.musicListens, musicPlaylists = current.musicPlaylists)
+                AppState(backup.projects.toList(), backup.todos.toList(), backup.sessions.map { it.copy(progressPrompted = true, segments = it.segments.toList()) }, backup.progress.toList(), backup.settings, loading = false, diaries = current.diaries, diaryDrafts = current.diaryDrafts, assets = current.assets, jobOpportunities = current.jobOpportunities, autoApply = current.autoApply, musicTracks = current.musicTracks, musicListens = current.musicListens, musicPlaylists = current.musicPlaylists, habits = backup.habits.toList(), habitLogs = backup.habitLogs.toList())
             }
         }
     }
@@ -524,6 +544,8 @@ class FocusRepository(context: Context, scope: CoroutineScope) {
     private suspend fun load(): AppState = AppState(
         projects = dao.projects().map { JsonCodec.readProject(JSONObject(it.payload)) },
         todos = dao.todos().map { JsonCodec.readTodo(JSONObject(it.payload)) },
+        habits = dao.habits().map { JsonCodec.readHabit(JSONObject(it.payload)) },
+        habitLogs = dao.habitLogs().map { JsonCodec.readHabitLog(JSONObject(it.payload)) },
         sessions = dao.sessions().map { JsonCodec.readSession(JSONObject(it.payload)) },
         progress = dao.progress().map { JsonCodec.readProgress(JSONObject(it.payload)) },
         settings = dao.settings()?.let { JsonCodec.readSettings(JSONObject(it.payload)) } ?: AppSettings(),
@@ -545,6 +567,8 @@ class FocusRepository(context: Context, scope: CoroutineScope) {
         if (old == next) return
         sync(old.projects, next.projects, { it.id }, dao::removeProjects) { changed -> dao.putProjects(changed.map { (index, item) -> ProjectRow(item.id, JsonCodec.project(item).toString(), index) }) }
         sync(old.todos, next.todos, { it.id }, dao::removeTodos) { changed -> dao.putTodos(changed.map { (index, item) -> TodoRow(item.id, JsonCodec.todo(item).toString(), index) }) }
+        sync(old.habits, next.habits, { it.id }, dao::removeHabits) { changed -> dao.putHabits(changed.map { (index, item) -> HabitRow(item.id, JsonCodec.habit(item).toString(), index) }) }
+        sync(old.habitLogs, next.habitLogs, { "${it.habitId}|${it.date}" }, dao::removeHabitLogs) { changed -> dao.putHabitLogs(changed.map { (index, item) -> HabitLogRow("${item.habitId}|${item.date}", JsonCodec.habitLog(item).toString(), index) }) }
         sync(old.sessions, next.sessions, { it.id }, dao::removeSessions) { changed -> dao.putSessions(changed.map { (index, item) -> SessionRow(item.id, JsonCodec.session(item).toString(), index) }) }
         sync(old.progress, next.progress, { it.id }, dao::removeProgress) { changed -> dao.putProgress(changed.map { (index, item) -> ProgressRow(item.id, JsonCodec.progress(item).toString(), index) }) }
         sync(old.diaries, next.diaries, { it.id }, dao::removeDiaries) { changed -> dao.putDiaries(changed.map { (index, item) -> DiaryRow(item.id, JsonCodec.diary(item).toString(), index) }) }

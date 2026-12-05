@@ -39,8 +39,12 @@
   const MODE_NAMES = { focus: "专注", short: "短休息", long: "长休息" };
   const TIMING_NAMES = { countdown: "倒计时", countup: "正计时" };
   const timer = new Timer();
+  const habitSeed = FocusModel.initialHabitBook();
   const state = {
-    tasks: initialTasks(), filter: "pending", period: "today", usageChartSelection: null, goal: UI.initialGoalMinutes,
+    tasks: initialTasks(), filter: "pending", taskSection: "todos", period: "today", usageChartSelection: null, goal: UI.initialGoalMinutes,
+    habits: habitSeed.habits, habitLogs: habitSeed.logs, habitReviewId: habitSeed.habits[0]?.id || null,
+    habitReviewMonth: localDateKey(new Date()).slice(0, 7), habitReviewDate: localDateKey(new Date()),
+    habitReviewPickerOpen: false, habitReviewPickerYear: new Date().getFullYear(), nextHabitId: 1,
     taskDrafts: new Map(), taskEditorId: null, taskEditorReturn: null, lastTaskCategory: "", taskExpanded: new Set(), taskSearch: "",
     historyMonth: localDateKey(new Date()).slice(0, 7), historyUndated: false, historyViews: new Map(),
     finishingTasks: new Map(), taskUndo: [],
@@ -55,7 +59,7 @@
     musicImportedTracks: [], musicImportDraft: null, musicDirectoryHandle: null, nextMusicTrackId: 1,
     musicPlayMode: "repeat-all", musicQueueIds: MUSIC_TRACKS.map(track => track.id), musicPlayerOpen: false, musicQueuePlayedOpen: false, nextMusicListenId: 1,
     musicPlaylist: null, musicPlaylists: initialMusicPlaylists(), nextMusicPlaylistId: 1, musicHistoryPeriod: "week", musicHistoryAnchor: new Date(), musicHistoryPickerOpen: false, musicHistoryPickerCursor: null,
-    musicListens: initialMusicListens(), musicRankLimit: UI.musicRankPageSize, musicTrendBins: [], musicTrendSelection: null,
+    musicListens: initialMusicListens(), musicRankLimit: UI.musicRankPageSize, musicTrendBins: [], musicTrendSelection: null, musicFeaturedOffset: 0,
     openProjects: new Set(), progressEntries: [], progressDrafts: new Map(), nextProgressId: 1,
     pendingProgressPrompts: [], progressDialogRecord: null, progressReturnHome: false,
     diaryEntries: FocusModel.initialDiaryEntries(), diaryMonth: localDateKey(new Date()).slice(0, 7), diarySearch: "",
@@ -176,7 +180,7 @@
       if (active) button.setAttribute("aria-current", "page");
       else button.removeAttribute("aria-current");
     });
-    $("phone-content").scrollTop = safePage === "tasks" && state.filter === "done" ? taskHistoryView().scrollTop : 0;
+    $("phone-content").scrollTop = safePage === "tasks" && state.taskSection === "todos" && state.filter === "done" ? taskHistoryView().scrollTop : 0;
     if (updateHash && location.hash !== `#${safePage}`) location.hash = safePage;
     renderJobEntry();
     renderMusic();
@@ -434,10 +438,9 @@
     session.lastSavedAt = now;
     const record = { id: session.id, trackId: session.trackId, playedAt: session.playedAt, seconds };
     const index = state.musicListens.findIndex(item => item.id === record.id);
-    if (index < 0) state.musicListens.push(record);
+    if (index < 0) { state.musicListens.push(record); renderMusicFeatured(); }
     else state.musicListens[index] = record;
     renderMusicHistory();
-    renderMusicRecent();
   }
 
   function beginMusicListenSession(track) {
@@ -661,6 +664,17 @@
       : comparison.difference === 0 ? `与${name}持平`
         : `比${name}${comparison.difference > 0 ? "多" : "少"} ${musicDurationText(Math.abs(comparison.difference))}`;
     compare.dataset.trend = !comparison.previous || comparison.difference === 0 ? "flat" : comparison.difference > 0 ? "up" : "down";
+    const lead = summary.ranking[0];
+    const highlight = $("music-history-highlight");
+    highlight.hidden = !lead;
+    if (lead) {
+      updateMusicCover("music-history-highlight-cover", lead);
+      $("music-history-highlight-title").textContent = lead.title;
+      $("music-history-highlight-artist").textContent = lead.artist;
+      $("music-history-highlight-plays").textContent = `${lead.plays} 次`;
+      highlight.setAttribute("aria-label", `播放本期主打 ${lead.title}，${lead.artist}，${lead.plays} 次`);
+      highlight.onclick = () => playMusicTrack(lead);
+    }
   }
 
   function musicTrendBinLabel(bin, index) {
@@ -684,7 +698,18 @@
       : `${selected === null ? "最多 " : ""}${label} · ${musicDurationText(bin.seconds)}`;
     $("music-history-trend-readout").textContent = text;
     chart.classList.toggle("has-selection", selected !== null);
-    chart.querySelectorAll(".trend-bar").forEach((bar, barIndex) => bar.classList.toggle("selected", barIndex === selected));
+    const crosshair = chart.querySelector(".music-history-trend-crosshair");
+    const dot = chart.querySelector(".music-history-trend-selected-dot");
+    if (crosshair && dot && index !== null) {
+      const x = 8 + index / Math.max(1, bins.length - 1) * 344;
+      const y = 16 + (1 - bin.seconds / Math.max(1, peak)) * 120;
+      crosshair.setAttribute("x1", String(x));
+      crosshair.setAttribute("x2", String(x));
+      crosshair.toggleAttribute("hidden", selected === null);
+      dot.setAttribute("cx", String(x));
+      dot.setAttribute("cy", String(y));
+      dot.toggleAttribute("hidden", selected === null);
+    }
     chart.setAttribute("aria-valuemax", String(Math.max(0, bins.length - 1)));
     chart.setAttribute("aria-valuenow", String(index ?? 0));
     chart.setAttribute("aria-valuetext", text);
@@ -730,19 +755,40 @@
     const peak = Math.max(0, ...trend.map(bin => bin.seconds));
     const total = trend.reduce((sum, bin) => sum + bin.seconds, 0);
     const chart = $("music-history-trend");
-    chart.classList.toggle("hour-distribution", trend.length > UI.weekDays);
-    chart.dataset.peak = peak ? musicDurationText(peak) : "";
-    chart.replaceChildren(...trend.map(bin => {
-      const column = element("div", "trend-column");
-      const bar = element("div", `trend-bar${bin.seconds === 0 ? " empty" : bin.seconds === peak ? " peak" : ""}`);
-      bar.style.height = `${peak ? bin.seconds / peak * 100 : 0}%`;
-      column.append(bar);
-      return column;
+    chart.classList.remove("hour-distribution");
+    chart.dataset.peak = "";
+    const ns = "http://www.w3.org/2000/svg";
+    const svgNode = (tag, attributes = {}) => {
+      const node = document.createElementNS(ns, tag);
+      Object.entries(attributes).forEach(([key, value]) => node.setAttribute(key, String(value)));
+      return node;
+    };
+    const svg = svgNode("svg", { class: "music-history-trend-svg", viewBox: "0 0 360 160", "aria-hidden": "true" });
+    [16, 76, 136].forEach(y => svg.append(svgNode("line", { class: "music-history-trend-grid", x1: 0, x2: 360, y1: y, y2: y })));
+    const points = trend.map((bin, index) => ({
+      x: 8 + index / Math.max(1, trend.length - 1) * 344,
+      y: 16 + (1 - bin.seconds / Math.max(1, peak)) * 120
     }));
+    const line = points.map((point, index) => `${index ? "L" : "M"}${point.x} ${point.y}`).join(" ");
+    if (points.length) {
+      svg.append(svgNode("path", { class: "music-history-trend-area", d: `${line} L${points.at(-1).x} 136 L${points[0].x} 136 Z` }));
+      svg.append(svgNode("path", { class: "music-history-trend-line", d: line }));
+      svg.append(svgNode("circle", { class: "music-history-trend-end-dot", cx: points.at(-1).x, cy: points.at(-1).y, r: 4 }));
+    }
+    svg.append(svgNode("line", { class: "music-history-trend-crosshair", y1: 16, y2: 136, hidden: "hidden" }));
+    svg.append(svgNode("circle", { class: "music-history-trend-selected-dot", r: 4, hidden: "hidden" }));
+    chart.replaceChildren(svg);
     const labels = trend.length <= UI.weekDays ? trend : Array.from({ length: UI.chartAxisLabels }, (_, index) => trend[Math.round(index * (trend.length - 1) / (UI.chartAxisLabels - 1))]);
     $("music-history-axis").replaceChildren(...labels.map(bin => element("span", "", bin.label)));
+    $("music-history-trend-table").replaceChildren(...trend.map((bin, index) => {
+      const row = element("tr");
+      const heading = element("th", "", musicTrendBinLabel(bin, index));
+      heading.scope = "row";
+      row.append(heading, element("td", "", musicDurationText(bin.seconds)));
+      return row;
+    }));
     $("music-history-trend-title").textContent = { day: "逐小时播放时长", week: "每日播放时长", month: "每日播放时长", year: "每月播放时长" }[state.musicHistoryPeriod];
-    $("music-history-trend-note").textContent = total ? "按开始播放时刻汇总；点按、滑动或用方向键查看。" : "这个周期还没有示例播放记录。";
+    $("music-history-trend-note").textContent = total ? "按开始播放时刻汇总；点按、滑动或用方向键查看。" : "这个周期还没有播放记录。";
     renderMusicTrendSelection();
   }
 
@@ -762,7 +808,7 @@
     const days = new Map();
     for (const record of state.musicListens) {
       const playedAt = new Date(record.playedAt);
-      const track = MUSIC_TRACKS.find(item => item.id === record.trackId);
+      const track = musicLibraryTracks().find(item => item.id === record.trackId);
       if (!Number.isFinite(playedAt.getTime()) || !track) continue;
       const seconds = Number.isFinite(record.seconds) && record.seconds >= 0 ? record.seconds : track.seconds;
       const key = localDateKey(playedAt);
@@ -1208,16 +1254,37 @@
     }
   }
 
-  function renderMusicRecent() {
+  function renderMusicFeatured() {
     const tracks = musicLibraryTracks();
     const byId = new Map(tracks.map(track => [track.id, track]));
-    const seen = new Set();
-    const recent = [];
-    [...state.musicListens].sort((left, right) => new Date(right.playedAt) - new Date(left.playedAt)).forEach(record => {
-      const track = byId.get(record.trackId);
-      if (track && !seen.has(track.id) && recent.length < 2) { seen.add(track.id); recent.push(track); }
+    const recentIds = [...new Set([...state.musicListens]
+      .sort((left, right) => new Date(right.playedAt) - new Date(left.playedAt))
+      .map(record => record.trackId))];
+    const recentSet = new Set(recentIds);
+    const pool = [...recentIds.map(id => byId.get(id)).filter(Boolean), ...tracks.filter(track => !recentSet.has(track.id))];
+    if (!pool.length) {
+      $("music-featured-list").replaceChildren(element("p", "music-search-empty", "导入歌曲后，可在这里连续浏览本机曲库。"));
+      return;
+    }
+    const offset = state.musicFeaturedOffset % pool.length;
+    const chosen = Array.from({ length: Math.min(6, pool.length) }, (_, index) => pool[(offset + index) % pool.length]);
+    const cards = chosen.map(track => {
+      const button = element("button", "music-featured-card");
+      button.type = "button";
+      button.dataset.musicTrack = track.title;
+      button.dataset.musicTrackId = track.id;
+      button.dataset.musicArtist = track.artist;
+      button.setAttribute("aria-label", `播放精选歌曲 ${track.title}，${track.artist}`);
+      const copy = element("span", "music-featured-copy");
+      copy.append(element("strong", "", track.title), element("small", "", track.artist),
+        element("span", "", track.sourceFile ? "本次导入" : recentSet.has(track.id) ? "近期常听" : "示例曲库"));
+      const play = element("span", "music-featured-play");
+      play.append(icon("play"));
+      button.append(buildMusicTrackCover(track), copy, play);
+      button.addEventListener("click", () => playMusicTrack(track));
+      return button;
     });
-    $("music-recent-list").replaceChildren(...recent.map(track => buildMusicSongRow(track)));
+    $("music-featured-list").replaceChildren(...cards);
   }
 
   function paintMusicProgressRange(range) {
@@ -1230,14 +1297,18 @@
     const active = musicAudio && musicAudioTrackId === track.id;
     const duration = active && Number.isFinite(musicAudio.duration) ? musicAudio.duration : Number(track.seconds) || 0;
     const position = active ? musicAudio.currentTime : 0;
-    const range = $("music-player-progress");
-    range.max = String(Math.max(1, Math.round(duration * 1000)));
-    if (!musicProgressDragging) range.value = String(Math.round(position * 1000));
-    range.disabled = !active || duration <= 0;
-    paintMusicProgressRange(range);
+    const ranges = [$("music-player-progress"), $("music-main-progress")];
+    ranges.forEach(range => {
+      range.max = String(Math.max(1, Math.round(duration * 1000)));
+      if (!musicProgressDragging) range.value = String(Math.round(position * 1000));
+      range.disabled = !active || duration <= 0;
+      paintMusicProgressRange(range);
+      range.setAttribute("aria-valuetext", `${musicClockText(position)}，共 ${musicClockText(duration)}`);
+    });
     $("music-player-position").textContent = musicClockText(position);
     $("music-player-duration").textContent = musicClockText(duration);
-    range.setAttribute("aria-valuetext", `${musicClockText(position)}，共 ${musicClockText(duration)}`);
+    $("music-main-position").textContent = musicClockText(position);
+    $("music-main-duration").textContent = musicClockText(duration);
     $("music-mini-progress-fill").style.width = `${duration > 0 ? Math.min(100, position / duration * 100) : 0}%`;
     const queueMeter = document.querySelector(".music-queue-current-meter");
     if (queueMeter) {
@@ -1255,7 +1326,9 @@
   function renderMusic() {
     const playerOpen = state.musicPlayerOpen;
     const detailOpen = !playerOpen && Boolean(state.musicPlaylist);
-    document.querySelector(".phone").classList.toggle("music-player-open", playerOpen);
+    const phone = document.querySelector(".phone");
+    phone.classList.toggle("music-active", !$("page-music").hidden);
+    phone.classList.toggle("music-player-open", playerOpen);
     $("music-player-screen").hidden = !playerOpen;
     $("music-mini").hidden = $("page-music").hidden || playerOpen;
     $("music-mini").dataset.playing = String(state.musicPlaying);
@@ -1266,7 +1339,7 @@
     renderMusicPlaylists();
     if (detailOpen) renderMusicPlaylist();
     renderMusicHistory();
-    renderMusicRecent();
+    renderMusicFeatured();
     document.querySelectorAll("[data-music-tab]").forEach(tab => {
       const selected = tab.dataset.musicTab === state.musicTab;
       tab.setAttribute("aria-selected", String(selected));
@@ -2750,7 +2823,7 @@
   }
 
   function rememberTaskHistoryPosition() {
-    if (state.filter === "done" && !$("page-tasks").hidden) taskHistoryView().scrollTop = $("phone-content").scrollTop;
+    if (state.taskSection === "todos" && state.filter === "done" && !$("page-tasks").hidden) taskHistoryView().scrollTop = $("phone-content").scrollTop;
   }
 
   function changeTaskHistory(action) {
@@ -2841,7 +2914,346 @@
     $("task-history-count").textContent = `已显示 ${result.shown} / ${result.total} 件`;
   }
 
+  function buildHabitCard(habit, now) {
+    const today = localDateKey(now);
+    const done = FocusModel.habitChecked(state.habitLogs, habit.id, today);
+    const card = element("article", `habit-card${done ? " done" : ""}`);
+    card.dataset.habitId = habit.id;
+    card.setAttribute("role", "listitem");
+    const main = element("div", "habit-main");
+    const check = taskButton("", "habit-check", () => {
+      const next = !FocusModel.habitChecked(state.habitLogs, habit.id, localDateKey(new Date()));
+      try { state.habitLogs = FocusModel.setHabitCheckin(habit, state.habitLogs, new Date(), next); }
+      catch (error) { return toast(error.message); }
+      renderHabits();
+      toast(next ? `已记下今天的「${habit.title}」。` : `已撤销今天的「${habit.title}」。`);
+      $("habit-list").querySelector(`[data-habit-check="${habit.id}"]`)?.focus({ preventScroll: true });
+    });
+    check.dataset.habitCheck = habit.id;
+    check.setAttribute("aria-pressed", String(done));
+    check.setAttribute("aria-label", `${done ? "撤销今日打卡" : "完成今日习惯"}：${habit.title}`);
+    if (done) check.append(icon("check"));
+    const copy = element("div", "habit-copy");
+    copy.append(element("strong", "habit-title", habit.title), element("small", "habit-meta", `${habit.category} · ${FocusModel.habitFrequency(habit)}`));
+    const record = taskButton("记录", "habit-record-button", () => openHabitReview(habit.id));
+    record.setAttribute("aria-label", `查看${habit.title}的月度记录`);
+    main.append(check, copy, record);
+    const week = FocusModel.habitWeek(habit, state.habitLogs, now);
+    const trail = element("div", "habit-week-trail");
+    trail.setAttribute("role", "img");
+    trail.setAttribute("aria-label", `最近七天：${week.map(day => `周${day.label}${day.done ? "已打卡" : day.scheduled ? "未打卡" : "无安排"}`).join("，")}`);
+    week.forEach(day => {
+      const item = element("span", `habit-week-day${day.scheduled ? " scheduled" : ""}${day.done ? " done" : ""}${day.today ? " today" : ""}`);
+      item.setAttribute("aria-hidden", "true");
+      item.append(element("small", "", day.today ? "今" : day.label), element("span", "habit-trail-dot", day.done ? "✓" : ""));
+      trail.append(item);
+    });
+    card.append(main, trail);
+    return card;
+  }
+
+  function renderHabits() {
+    const now = new Date();
+    const today = localDateKey(now);
+    const scheduled = state.habits.filter(habit => FocusModel.isHabitScheduled(habit, now));
+    const summary = FocusModel.habitDaySummary(state.habits, state.habitLogs, now);
+    $("habit-date").textContent = `${now.getMonth() + 1}月${now.getDate()}日 · 星期${FocusModel.HABIT_WEEKDAYS[(now.getDay() + 6) % 7]}`;
+    $("habit-day-count").textContent = `${summary.completed} / ${summary.total}`;
+    $("habit-day-count").setAttribute("aria-label", `今天已打卡 ${summary.completed} 项，共 ${summary.total} 项`);
+    $("habit-day-note").textContent = !summary.total ? "今天没有安排，给自己留一点空白。"
+      : summary.completed === summary.total ? "今天的安排都记下了，剩下的时间留给自己。"
+      : "只列出今天安排的习惯，按自己的节奏来。";
+    $("habit-list").replaceChildren(...scheduled.map(habit => buildHabitCard(habit, now)));
+    if (!scheduled.length) {
+      const empty = element("div", "empty-state");
+      empty.append(element("strong", "", "今天没有习惯安排"), element("p", "", "可以新建一个习惯，或留一点时间给自己。"));
+      $("habit-list").append(empty);
+    }
+    $("add-habit-inline").hidden = scheduled.length > 0;
+    $("open-habit-review").disabled = !state.habits.length;
+    if (today.slice(0, 7) !== state.habitReviewMonth && !$("modal").open) state.habitReviewMonth = today.slice(0, 7);
+  }
+
+  function openHabitReview(id) {
+    if (!state.habits.length) return toast("先添加一个习惯，之后就能在这里回看记录。");
+    if (state.habits.some(habit => habit.id === id)) state.habitReviewId = id;
+    if (!state.habits.some(habit => habit.id === state.habitReviewId)) state.habitReviewId = state.habits[0].id;
+    const now = new Date();
+    state.habitReviewMonth = localDateKey(now).slice(0, 7);
+    state.habitReviewDate = localDateKey(now);
+    state.habitReviewPickerOpen = false;
+    const content = element("div", "habit-review");
+    function chooseMonth(month, date = "", focusAction = "month-picker") {
+      const [year, number] = month.split("-").map(Number);
+      const selectedDay = date ? Number(date.slice(-2)) : Number(state.habitReviewDate.slice(-2)) || 1;
+      const lastDay = new Date(year, number, 0).getDate();
+      state.habitReviewMonth = month;
+      state.habitReviewDate = date && date.startsWith(month) ? date : `${month}-${String(Math.min(selectedDay, lastDay)).padStart(2, "0")}`;
+      state.habitReviewPickerOpen = false;
+      draw(focusAction);
+    }
+    function drawMonthPicker(habit, focusAction = "") {
+      const now = new Date();
+      const currentYear = now.getFullYear();
+      const currentMonth = localDateKey(now).slice(0, 7);
+      const years = [...state.habits.map(item => item.createdAt), ...state.habitLogs.map(item => item.date)]
+        .map(value => Number(String(value || "").slice(0, 4)))
+        .filter(year => Number.isInteger(year) && year >= UI.minYear && year <= currentYear);
+      const firstYear = Math.min(currentYear, ...years);
+      const choices = Array.from({ length: currentYear - firstYear + 1 }, (_, index) => currentYear - index);
+      if (!choices.includes(state.habitReviewPickerYear)) state.habitReviewPickerYear = currentYear;
+      $("modal-title").textContent = "选择月份";
+      content.replaceChildren();
+      const toolbar = element("div", "habit-picker-toolbar");
+      const back = taskButton("返回记录", "text-button", () => { state.habitReviewPickerOpen = false; draw("month-picker"); });
+      back.dataset.habitReviewAction = "back";
+      const current = taskButton("回到本月", "text-button", () => chooseMonth(currentMonth, localDateKey(now)));
+      current.dataset.habitReviewAction = "current";
+      toolbar.append(back, current);
+      const yearSelect = element("select", "habit-year-select");
+      yearSelect.dataset.habitReviewAction = "year";
+      yearSelect.setAttribute("aria-label", "选择年份");
+      choices.forEach(year => yearSelect.append(element("option", "", `${year} 年`)));
+      choices.forEach((year, index) => { yearSelect.options[index].value = String(year); });
+      yearSelect.value = String(state.habitReviewPickerYear);
+      yearSelect.addEventListener("change", () => {
+        state.habitReviewPickerYear = Number(yearSelect.value);
+        drawMonthPicker(habit, "year");
+      });
+      const grid = element("div", "habit-month-grid");
+      grid.id = "habit-month-grid";
+      grid.setAttribute("role", "group");
+      grid.setAttribute("aria-label", `${state.habitReviewPickerYear}年月份`);
+      const logs = state.habitLogs.filter(log => log.habitId === habit.id);
+      for (let month = 1; month <= 12; month += 1) {
+        const key = `${state.habitReviewPickerYear}-${String(month).padStart(2, "0")}`;
+        const count = new Set(logs.filter(log => log.date?.startsWith(key)).map(log => log.date)).size;
+        const future = key > currentMonth;
+        const button = taskButton("", `habit-month-choice${key === state.habitReviewMonth ? " selected" : ""}`, () => chooseMonth(key));
+        button.dataset.habitMonth = key;
+        button.dataset.habitReviewAction = `month-${key}`;
+        button.disabled = future;
+        button.setAttribute("aria-pressed", String(key === state.habitReviewMonth));
+        button.setAttribute("aria-label", `${state.habitReviewPickerYear}年${month}月，${future ? "尚未到来" : count ? `打卡${count}天` : "没有打卡记录"}`);
+        button.append(element("span", "", `${month}月`));
+        if (count) button.append(element("i", "habit-month-record-dot"));
+        grid.append(button);
+      }
+      content.append(toolbar, yearSelect, grid, element("p", "habit-month-picker-hint", "小圆点表示这个月有打卡记录"));
+      if (focusAction) content.querySelector(`[data-habit-review-action="${focusAction}"]`)?.focus({ preventScroll: true });
+      else $("modal-title").focus({ preventScroll: true });
+    }
+    const draw = (focusAction = "") => {
+      const habit = state.habits.find(item => item.id === state.habitReviewId) || state.habits[0];
+      state.habitReviewId = habit.id;
+      if (state.habitReviewPickerOpen) { drawMonthPicker(habit, focusAction); return; }
+      $("modal-title").textContent = "月度记录";
+      const now = new Date();
+      const currentMonth = localDateKey(now).slice(0, 7);
+      const result = FocusModel.habitMonth(habit, state.habitLogs, state.habitReviewMonth, now);
+      const days = result.cells.filter(Boolean);
+      if (!days.some(day => day.date === state.habitReviewDate)) state.habitReviewDate = days[0].date;
+      content.replaceChildren();
+      const picker = element("select", "habit-review-picker");
+      picker.dataset.habitReviewAction = "picker";
+      picker.setAttribute("aria-label", "选择要查看的习惯");
+      state.habits.forEach(item => picker.append(element("option", "", item.title)));
+      state.habits.forEach((item, index) => { picker.options[index].value = item.id; });
+      picker.value = habit.id;
+      picker.addEventListener("change", () => { state.habitReviewId = picker.value; draw("picker"); });
+      const navigation = element("div", "habit-month-nav");
+      const shift = offset => {
+        const [year, month] = state.habitReviewMonth.split("-").map(Number);
+        const nextMonth = localDateKey(new Date(year, month - 1 + offset, 1)).slice(0, 7);
+        chooseMonth(nextMonth, "", offset < 0 ? "previous" : "next");
+      };
+      const previous = taskButton("", "icon-button back-button", () => shift(-1));
+      previous.append(icon("arrow"));
+      previous.dataset.habitReviewAction = "previous";
+      previous.setAttribute("aria-label", "上一月");
+      previous.disabled = state.habitReviewMonth <= `${UI.minYear}-01`;
+      const [year, month] = state.habitReviewMonth.split("-").map(Number);
+      const label = taskButton("", "habit-month-label", () => {
+        state.habitReviewPickerYear = year;
+        state.habitReviewPickerOpen = true;
+        draw();
+      });
+      label.dataset.habitReviewAction = "month-picker";
+      label.setAttribute("aria-label", `选择年月，当前为${year}年${month}月`);
+      label.setAttribute("aria-expanded", "false");
+      label.append(element("span", "", `${year} 年 ${month} 月`), icon("arrow"));
+      const next = taskButton("", "icon-button", () => shift(1));
+      next.append(icon("arrow"));
+      next.dataset.habitReviewAction = "next";
+      next.setAttribute("aria-label", "下一月");
+      next.disabled = state.habitReviewMonth >= currentMonth;
+      navigation.append(previous, label, next);
+      const summary = element("p", "habit-review-summary", `${FocusModel.habitFrequency(habit)} · 本月打卡 ${result.completed} 天`);
+      const rhythm = element("div", "habit-rhythm");
+      rhythm.style.setProperty("--habit-days", days.length);
+      rhythm.tabIndex = 0;
+      rhythm.setAttribute("role", "slider");
+      rhythm.setAttribute("aria-label", `${habit.title}，${year}年${month}月日期`);
+      rhythm.setAttribute("aria-orientation", "horizontal");
+      rhythm.setAttribute("aria-valuemin", "1");
+      rhythm.setAttribute("aria-valuemax", String(days.length));
+      const ticks = days.map(day => {
+        const tick = element("span", `habit-rhythm-tick${day.scheduled ? " scheduled" : ""}${day.done ? " done" : ""}${day.today ? " today" : ""}${day.future ? " future" : ""}`);
+        tick.setAttribute("aria-hidden", "true");
+        rhythm.append(tick);
+        return tick;
+      });
+      const scale = element("div", "habit-rhythm-scale");
+      scale.setAttribute("aria-hidden", "true");
+      [1, 7, 14, 21, 28].filter(day => day <= days.length).forEach((day, index) => {
+        const tickLabel = element("span", index === 0 ? "first" : "", `${day}日`);
+        tickLabel.style.left = index === 0 ? "0" : `${(day - .5) / days.length * 100}%`;
+        scale.append(tickLabel);
+      });
+      const detail = element("div", "habit-day-detail");
+      detail.setAttribute("aria-live", "polite");
+      detail.setAttribute("aria-atomic", "true");
+      const detailDate = element("strong", "habit-detail-date");
+      const detailStatus = element("span", "habit-day-status");
+      detail.append(detailDate, detailStatus);
+      const updateDay = date => {
+        const selected = days.find(day => day.date === date);
+        if (!selected) return;
+        state.habitReviewDate = date;
+        const selectedDate = new Date(year, month - 1, selected.day);
+        const weekday = FocusModel.HABIT_WEEKDAYS[(selectedDate.getDay() + 6) % 7];
+        ticks.forEach((tick, index) => tick.classList.toggle("selected", days[index].date === date));
+        rhythm.setAttribute("aria-valuenow", String(selected.day));
+        rhythm.setAttribute("aria-valuetext", `${month}月${selected.day}日，星期${weekday}，${selected.done ? "已打卡" : selected.future ? "尚未到来" : selected.scheduled ? "没有打卡" : "没有安排"}`);
+        detailDate.textContent = `${month}月${selected.day}日 · 星期${weekday}`;
+        detailStatus.textContent = selected.done ? "已打卡" : selected.future ? "尚未到来" : !selected.scheduled ? "没有安排" : selected.today ? "今天还未打卡" : "这一天没有打卡";
+        detailStatus.className = `habit-day-status${selected.done ? " done" : ""}`;
+      };
+      const pickPointer = event => {
+        const bounds = rhythm.getBoundingClientRect();
+        if (!bounds.width) return;
+        const ratio = Math.min(1, Math.max(0, (event.clientX - bounds.left) / bounds.width));
+        updateDay(days[Math.min(days.length - 1, Math.floor(ratio * days.length))].date);
+      };
+      rhythm.addEventListener("pointerdown", event => {
+        event.preventDefault();
+        rhythm.focus({ preventScroll: true });
+        rhythm.setPointerCapture(event.pointerId);
+        pickPointer(event);
+      });
+      rhythm.addEventListener("pointermove", event => { if (rhythm.hasPointerCapture(event.pointerId)) pickPointer(event); });
+      rhythm.addEventListener("keydown", event => {
+        const current = days.findIndex(day => day.date === state.habitReviewDate);
+        const moves = { ArrowLeft: -1, ArrowDown: -1, ArrowRight: 1, ArrowUp: 1, PageUp: -7, PageDown: 7 };
+        if (!(event.key in moves) && !["Home", "End"].includes(event.key)) return;
+        event.preventDefault();
+        const index = event.key === "Home" ? 0 : event.key === "End" ? days.length - 1 : Math.max(0, Math.min(days.length - 1, current + moves[event.key]));
+        updateDay(days[index].date);
+      });
+      content.append(picker, navigation, summary, rhythm, scale, detail);
+      if (state.habitReviewMonth !== currentMonth) {
+        const current = taskButton("回到本月", "text-button habit-current-month", () => chooseMonth(currentMonth, localDateKey(new Date())));
+        current.dataset.habitReviewAction = "current";
+        content.append(current);
+      }
+      updateDay(state.habitReviewDate);
+      if (focusAction) content.querySelector(`[data-habit-review-action="${focusAction}"]`)?.focus({ preventScroll: true });
+    };
+    draw();
+    showModal("月度记录", content, "focus-item-sheet");
+    $("modal-title").tabIndex = -1;
+    $("modal-title").focus({ preventScroll: true });
+  }
+
+  function habitEditor() {
+    const form = element("form", "habit-editor");
+    form.noValidate = true;
+    const validation = formError();
+    form.append(validation);
+    const title = field(form, "习惯名称", "title", "", { maxLength: LIMITS.maxTaskTitle });
+    title.parentElement.classList.add("focus-title-field");
+    title.placeholder = "例如：阅读几页书";
+    const category = field(form, "分类", "category", CATEGORIES[0], { choices: CATEGORIES });
+    const draft = { frequency: "daily", weekdays: [(new Date().getDay() + 6) % 7] };
+    form.append(element("p", "focus-field-label", "重复方式"));
+    const frequencies = element("div", "segmented habit-frequency");
+    frequencies.setAttribute("role", "group");
+    frequencies.setAttribute("aria-label", "重复方式");
+    const weekdayGroup = element("div", "habit-weekday-choices");
+    weekdayGroup.setAttribute("role", "group");
+    weekdayGroup.setAttribute("aria-label", "选择每周的安排日");
+    const sync = () => {
+      frequencies.querySelectorAll("button").forEach(button => {
+        const selected = button.dataset.habitFrequency === draft.frequency;
+        button.classList.toggle("selected", selected);
+        button.setAttribute("aria-pressed", String(selected));
+      });
+      weekdayGroup.hidden = draft.frequency !== "weekly";
+      weekdayGroup.querySelectorAll("button").forEach(button => {
+        const selected = draft.weekdays.includes(Number(button.dataset.weekday));
+        button.classList.toggle("selected", selected);
+        button.setAttribute("aria-pressed", String(selected));
+      });
+    };
+    [["daily", "每天"], ["weekly", "指定星期"]].forEach(([value, label]) => {
+      const button = taskButton(label, "", () => { draft.frequency = value; sync(); validation.hidden = true; });
+      button.dataset.habitFrequency = value;
+      frequencies.append(button);
+    });
+    FocusModel.HABIT_WEEKDAYS.forEach((day, index) => {
+      const button = taskButton(day, "habit-weekday", () => {
+        draft.weekdays = draft.weekdays.includes(index) ? draft.weekdays.filter(value => value !== index) : [...draft.weekdays, index].sort();
+        sync();
+        validation.hidden = true;
+      });
+      button.dataset.weekday = String(index);
+      button.setAttribute("aria-label", `每周${day}`);
+      weekdayGroup.append(button);
+    });
+    form.append(frequencies, weekdayGroup, element("p", "data-note habit-editor-note", "每天打卡一次，完成后可以撤销；非计划日不会出现在今日列表。"));
+    form.addEventListener("input", () => { validation.hidden = true; });
+    const actions = sheetActions("取消", closeModal, "添加习惯");
+    actions.classList.add("sheet-actions");
+    form.append(actions);
+    form.addEventListener("submit", event => {
+      event.preventDefault();
+      let validated;
+      try { validated = FocusModel.validateHabit({ title: title.value, category: category.value, ...draft }); }
+      catch (error) { showFormError(validation, error); return; }
+      const habit = { id: `habit-${state.nextHabitId++}`, createdAt: localDateKey(new Date()), archived: false, ...validated };
+      state.habits.push(habit);
+      state.habitReviewId = habit.id;
+      closeModal();
+      renderTasks();
+      toast(FocusModel.isHabitScheduled(habit, new Date()) ? `已添加「${habit.title}」，今天就可以开始。` : `已添加「${habit.title}」，下个安排日会出现在这里。`);
+      $("habit-list").querySelector(`[data-habit-check="${habit.id}"]`)?.focus({ preventScroll: true });
+    });
+    sync();
+    showModal("新习惯", form, "focus-item-sheet");
+  }
+
+  function syncTaskSection() {
+    const habits = state.taskSection === "habits";
+    $("tasks-heading-label").textContent = habits ? "习惯" : "待办";
+    $("task-help").hidden = habits;
+    $("add-task").setAttribute("aria-label", habits ? "新增习惯" : "新增待办");
+    $("add-task").setAttribute("aria-controls", habits ? "modal" : "todo-sheet");
+    $("todo-view").hidden = habits;
+    $("habit-view").hidden = !habits;
+    document.querySelectorAll("[data-task-section]").forEach(button => {
+      const selected = button.dataset.taskSection === state.taskSection;
+      button.classList.toggle("selected", selected);
+      button.setAttribute("aria-pressed", String(selected));
+    });
+  }
+
   function renderTasks() {
+    syncTaskSection();
+    if (state.taskSection === "habits") renderHabits();
+    else renderTodos();
+  }
+
+  function renderTodos() {
     const focusKey = document.activeElement?.dataset.taskFocus;
     const summary = taskSummary(activeTasks());
     $("pending-count").textContent = summary.total - summary.done;
@@ -3785,7 +4197,7 @@
 
   function showTaskUndo() {
     const last = state.taskUndo.at(-1);
-    $("task-undo").hidden = !last || $("page-tasks").hidden;
+    $("task-undo").hidden = !last || $("page-tasks").hidden || state.taskSection !== "todos";
     $("task-undo-message").textContent = last ? `${last.label} · ${last.task.title}${state.taskUndo.length > 1 ? `（可依次撤销 ${state.taskUndo.length} 次）` : ""}` : "";
   }
 
@@ -6277,6 +6689,15 @@
     renderMusic();
   });
   $("music-main-toggle").addEventListener("click", toggleMusicPlayback);
+  $("music-main-previous").addEventListener("click", () => stepMusic(-1));
+  $("music-main-next").addEventListener("click", () => stepMusic(1));
+  $("music-featured-refresh").addEventListener("click", () => {
+    const total = musicLibraryTracks().length;
+    if (!total) return;
+    state.musicFeaturedOffset = (state.musicFeaturedOffset + 6) % total;
+    renderMusicFeatured();
+    toast(total <= 6 ? "当前曲库只有这些歌曲" : "已换一批精选歌曲");
+  });
   $("music-mini-toggle").addEventListener("click", toggleMusicPlayback);
   $("music-player-toggle").addEventListener("click", toggleMusicPlayback);
   $("music-current-open").addEventListener("click", openMusicPlayer);
@@ -6290,16 +6711,20 @@
     showMusicQueueDialog();
   });
   $("music-edit").addEventListener("click", showMusicEditDialog);
-  $("music-player-progress").addEventListener("input", event => {
-    musicProgressDragging = true;
-    paintMusicProgressRange(event.target);
-    $("music-player-position").textContent = musicClockText(Number(event.target.value) / 1000);
-  });
-  $("music-player-progress").addEventListener("change", event => {
-    if (musicAudio) musicAudio.currentTime = Number(event.target.value) / 1000;
-    musicProgressDragging = false;
-    renderMusicProgress();
-  });
+  function bindMusicProgressControl(rangeId, positionId) {
+    $(rangeId).addEventListener("input", event => {
+      musicProgressDragging = true;
+      paintMusicProgressRange(event.target);
+      $(positionId).textContent = musicClockText(Number(event.target.value) / 1000);
+    });
+    $(rangeId).addEventListener("change", event => {
+      if (musicAudio) musicAudio.currentTime = Number(event.target.value) / 1000;
+      musicProgressDragging = false;
+      renderMusicProgress();
+    });
+  }
+  bindMusicProgressControl("music-player-progress", "music-player-position");
+  bindMusicProgressControl("music-main-progress", "music-main-position");
   $("music-cover-input").addEventListener("change", event => {
     const file = event.target.files[0];
     if (file && musicCoverDraft) {
@@ -6337,6 +6762,13 @@
       item.timerMode = button.dataset.timingMode;
       applyFocusItem(item);
     }, "更换计时方向会重置当前计时，并保存为此专注项的默认模式。");
+  }));
+  document.querySelectorAll("[data-task-section]").forEach(button => button.addEventListener("click", () => {
+    state.taskSection = button.dataset.taskSection;
+    closeSwipes();
+    $("phone-content").scrollTop = 0;
+    renderTasks();
+    showTaskUndo();
   }));
   document.querySelectorAll("[data-filter]").forEach(button => button.addEventListener("click", () => changeTaskHistory(() => { state.filter = button.dataset.filter; })));
   $("phone-content").addEventListener("scroll", rememberTaskHistoryPosition, { passive: true });
@@ -6533,10 +6965,12 @@
     if (series[index]?.known) chooseAssetPoint(index);
   });
   document.querySelectorAll("[data-life-page]").forEach(button => button.addEventListener("click", () => {
-    if (button.dataset.lifePage === "tasks") state.filter = "done";
+    if (button.dataset.lifePage === "tasks") { state.filter = "done"; state.taskSection = "todos"; }
     navigate(button.dataset.lifePage);
   }));
-  $("add-task").addEventListener("click", () => taskEditor());
+  $("add-task").addEventListener("click", () => state.taskSection === "habits" ? habitEditor() : taskEditor());
+  $("add-habit-inline").addEventListener("click", habitEditor);
+  $("open-habit-review").addEventListener("click", () => openHabitReview(state.habitReviewId));
   $("add-task-inline").addEventListener("click", () => taskEditor());
   $("edit-goal").addEventListener("click", goalSettings);
   $("usage-ribbon").addEventListener("click", usageRibbonDetail);
@@ -6554,7 +6988,7 @@
   $("usage-permission").addEventListener("click", permissions);
   $("permissions-button").addEventListener("click", permissions);
   $("backup-button").addEventListener("click", () => information("备份与恢复 · 流程预览", [
-    "导出：选择保存位置，将待办、专注记录和个人偏好写入 JSON 文件。",
+    "导出：选择保存位置，将待办、习惯、专注记录和个人偏好写入 JSON 文件。",
     "恢复：选择备份文件，校验格式和版本，预览数据数量，再确认恢复。正式版会在覆盖前提示风险。",
     "这里仅展示计划中的流程，不读写文件。本原型的改动只保留在当前页面，刷新后恢复示例。",
   ]));

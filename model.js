@@ -22,6 +22,7 @@
   });
   const MODES = Object.freeze({ focus: 25, short: 5, long: 15 });
   const CATEGORIES = Object.freeze(["个人成长", "工作", "生活"]);
+  const HABIT_WEEKDAYS = Object.freeze(["一", "二", "三", "四", "五", "六", "日"]);
   const USAGE = Object.freeze({
     today: {
       total: 204,
@@ -205,6 +206,112 @@
   /** 下一步未走的小步，用于显示待办的小路提示。 */
   function nextStep(task) {
     return (Array.isArray(task?.steps) ? task.steps : []).find(step => !step.done) || null;
+  }
+
+  /** 习惯与待办分开：习惯保存重复规则，logs 按本地日期保存每一次打卡。 */
+  function initialHabitBook(now = new Date()) {
+    requireDate(now);
+    const today = localDateKey(now);
+    const weekday = (now.getDay() + 6) % 7;
+    const createdAt = localDateKey(addDays(now, -400));
+    const habits = [
+      { id: "habit-reading", title: "阅读几页书", category: "个人成长", frequency: "daily", weekdays: [], createdAt, archived: false },
+      { id: "habit-stretch", title: "晨起拉伸", category: "生活", frequency: "daily", weekdays: [], createdAt, archived: false },
+      { id: "habit-walk", title: "傍晚散步", category: "生活", frequency: "weekly", weekdays: [...new Set([weekday, (weekday + 2) % 7])].sort(), createdAt, archived: false },
+    ];
+    const logs = [{ habitId: "habit-reading", date: today, completedAt: now.toISOString() }];
+    for (let offset = 1; offset <= 35; offset += 1) {
+      const date = addDays(now, -offset);
+      const key = localDateKey(date);
+      habits.forEach((habit, index) => {
+        const keep = index === 0 ? offset % 5 !== 0 : index === 1 ? offset % 3 !== 0 : offset % 4 !== 0;
+        if (keep && isHabitScheduled(habit, date)) logs.push({ habitId: habit.id, date: key, completedAt: date.toISOString() });
+      });
+    }
+    return { habits, logs };
+  }
+
+  function validateHabit(input) {
+    const title = String(input.title ?? "").trim();
+    if (!title || title.length > LIMITS.maxTaskTitle) throw new Error(`习惯名称需为 1–${LIMITS.maxTaskTitle} 个字符。`);
+    if (!CATEGORIES.includes(input.category)) throw new Error("请选择有效的习惯分类。");
+    if (!["daily", "weekly"].includes(input.frequency)) throw new Error("请选择有效的重复方式。");
+    const weekdays = input.frequency === "daily" ? [] : [...new Set(Array.isArray(input.weekdays) ? input.weekdays : [])].sort((a, b) => a - b);
+    if (input.frequency === "weekly" && (!weekdays.length || weekdays.some(day => !Number.isInteger(day) || day < 0 || day > 6))) {
+      throw new Error("请至少选择一个星期。");
+    }
+    return { title, category: input.category, frequency: input.frequency, weekdays };
+  }
+
+  function habitFrequency(habit) {
+    if (habit?.frequency === "daily") return "每天";
+    const days = Array.isArray(habit?.weekdays) ? habit.weekdays : [];
+    if (days.length === 7) return "每天";
+    return days.length ? `每周${days.map(day => HABIT_WEEKDAYS[day]).filter(Boolean).join("、")}` : "未设置重复";
+  }
+
+  function isHabitScheduled(habit, value) {
+    const date = value instanceof Date ? value : parseDateKey(value);
+    if (!date || habit?.archived) return false;
+    const key = localDateKey(date);
+    if (habit.createdAt && key < habit.createdAt) return false;
+    if (habit.frequency === "daily") return true;
+    return habit.frequency === "weekly" && Array.isArray(habit.weekdays) && habit.weekdays.includes((date.getDay() + 6) % 7);
+  }
+
+  function habitChecked(logs, habitId, value) {
+    const key = value instanceof Date ? localDateKey(value) : String(value);
+    return (Array.isArray(logs) ? logs : []).some(log => log.habitId === habitId && log.date === key);
+  }
+
+  /** 同一天只有一条记录；重复完成保留首次时间，撤销只移除这一天的记录。 */
+  function setHabitCheckin(habit, logs, value, done, now = new Date()) {
+    const date = value instanceof Date ? value : parseDateKey(value);
+    if (!date) throw new Error("请选择有效的打卡日期。");
+    requireDate(now);
+    const key = localDateKey(date);
+    const current = Array.isArray(logs) ? logs : [];
+    if (key > localDateKey(now)) throw new Error("还没到这一天，不用提前打卡。");
+    if (done && !isHabitScheduled(habit, date)) throw new Error("这一天没有这个习惯的安排。");
+    const existing = current.some(log => log.habitId === habit.id && log.date === key);
+    if (done && existing) return current;
+    if (!done && !existing) return current;
+    const filtered = current.filter(log => !(log.habitId === habit.id && log.date === key));
+    return done ? [...filtered, { habitId: habit.id, date: key, completedAt: now.toISOString() }] : filtered;
+  }
+
+  function habitWeek(habit, logs, now = new Date()) {
+    requireDate(now);
+    const today = localDateKey(now);
+    return Array.from({ length: 7 }, (_, index) => {
+      const date = addDays(now, index - 6);
+      const key = localDateKey(date);
+      return { date: key, day: date.getDate(), label: HABIT_WEEKDAYS[(date.getDay() + 6) % 7],
+        scheduled: isHabitScheduled(habit, date), done: habitChecked(logs, habit.id, key), today: key === today };
+    });
+  }
+
+  /** 月历统一从周一开始；空白只负责补齐每周七列，不是真实日期。 */
+  function habitMonth(habit, logs, month, now = new Date()) {
+    const first = parseDateKey(`${month}-01`);
+    if (!first || localDateKey(first).slice(0, 7) !== month) throw new Error("请选择有效的月份。");
+    requireDate(now);
+    const today = localDateKey(now);
+    const days = new Date(first.getFullYear(), first.getMonth() + 1, 0).getDate();
+    const cells = Array.from({ length: (first.getDay() + 6) % 7 }, () => null);
+    for (let day = 1; day <= days; day += 1) {
+      const date = new Date(first.getFullYear(), first.getMonth(), day);
+      const key = localDateKey(date);
+      cells.push({ date: key, day, scheduled: isHabitScheduled(habit, date), done: habitChecked(logs, habit.id, key),
+        today: key === today, future: key > today });
+    }
+    while (cells.length % 7) cells.push(null);
+    return { month, cells, completed: cells.filter(day => day?.done).length };
+  }
+
+  function habitDaySummary(habits, logs, now = new Date()) {
+    const scheduled = (Array.isArray(habits) ? habits : []).filter(habit => isHabitScheduled(habit, now));
+    return { total: scheduled.length, completed: scheduled.filter(habit => habitChecked(logs, habit.id, now)).length };
   }
 
   /**
@@ -1928,6 +2035,7 @@
     parseBilibiliMusicEntry, bilibiliMusicCandidateTitle, BILIBILI_MUSIC_CACHE_DEPTH, bilibiliMusicCacheCid, importedBilibiliMusicCids, bilibiliMusicSourceCid, bilibiliMusicCacheRoots,
     initialMusicListens, musicListeningSummary, musicListeningTrend, compareMusicListening,
     completeTask, setTaskStep, reopenTask, groupCompletedTasks, completedTaskDate, selectCompletedTasks,
+    HABIT_WEEKDAYS, initialHabitBook, validateHabit, habitFrequency, isHabitScheduled, habitChecked, setHabitCheckin, habitWeek, habitMonth, habitDaySummary,
     DIARY_LIMITS, initialDiaryEntries, diaryEntryDate, parseDiaryDateQuery, validateDiaryEntry, selectDiaryEntries, trashedDiaryEntries, listDiaryDrafts, moveDiaryToTrash, restoreDiaryEntry,
     diaryStreak, JOB_ASSIST_LIMITS, JOB_ASSIST_STATUS, validateJobOpportunity,
     AUTO_APPLY_LIMITS, JOB_PLATFORMS, autoApplyLimit, defaultAutoApplySettings, parseKeywordList, salaryLowerK, autoApplyJobKey, validateAutoApplySettings, autoApplyDecision, autoApplyContactedOn, simulateAutoApply,
