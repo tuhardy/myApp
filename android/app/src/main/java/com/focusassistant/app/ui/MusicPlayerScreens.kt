@@ -2,6 +2,9 @@ package com.focusassistant.app.ui
 
 import android.graphics.Bitmap
 import android.net.Uri
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -50,18 +53,19 @@ internal fun ImmersiveMusicPlayer(
     onPrevious: () -> Unit, onNext: () -> Unit, onSeek: (Long) -> Unit
 ) {
     val coverBitmap = rememberTrackCoverBitmap(track)
+    val reduceMotion = rememberReduceMotion()
     BoxWithConstraints(Modifier.fillMaxSize().background(PlayerAmbientBase)) {
         val scrollFallback = maxHeight < 560.dp || LocalDensity.current.fontScale > 1.25f
         val scrollCoverHeight = (maxHeight * 0.42f).coerceIn(180.dp, 320.dp)
-        PlayerAmbientBackground(track, coverBitmap, Modifier.align(Alignment.TopCenter).fillMaxWidth().fillMaxHeight(0.66f))
+        PlayerAmbientBackground(track, coverBitmap, reduceMotion, Modifier.align(Alignment.TopCenter).fillMaxWidth().fillMaxHeight(0.66f))
         Column(Modifier.fillMaxSize().then(if (scrollFallback) Modifier.verticalScroll(rememberScrollState()) else Modifier)) {
             Row(Modifier.fillMaxWidth().padding(start = 14.dp, end = 14.dp, top = 10.dp), verticalAlignment = Alignment.CenterVertically) {
                 IconButton(onClick = onBack, Modifier.size(44.dp)) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, "返回声音馆") }
                 Text("正在播放", Modifier.weight(1f), fontSize = 13.sp, color = MusicMuted, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
                 TextButton(onClick = onEdit, Modifier.sizeIn(minWidth = 44.dp, minHeight = 44.dp)) { Text("编辑", fontSize = 13.sp) }
             }
-            if (scrollFallback) PlayerCover(track, coverBitmap, Modifier.fillMaxWidth().height(scrollCoverHeight).padding(start = 24.dp, end = 24.dp, top = 8.dp, bottom = 20.dp))
-            else PlayerCover(track, coverBitmap, Modifier.fillMaxWidth().weight(1f).padding(start = 24.dp, end = 24.dp, top = 8.dp, bottom = 20.dp))
+            if (scrollFallback) PlayerCover(track, coverBitmap, reduceMotion, Modifier.fillMaxWidth().height(scrollCoverHeight).padding(start = 24.dp, end = 24.dp, top = 8.dp, bottom = 20.dp))
+            else PlayerCover(track, coverBitmap, reduceMotion, Modifier.fillMaxWidth().weight(1f).padding(start = 24.dp, end = 24.dp, top = 8.dp, bottom = 20.dp))
             PlayerControlPanel(track, state, onMode, onQueue, onToggle, onPrevious, onNext, onSeek)
         }
     }
@@ -109,22 +113,25 @@ private fun PlayerControlPanel(
 }
 
 @Composable
-private fun PlayerAmbientBackground(track: MusicTrack, bitmap: Bitmap?, modifier: Modifier = Modifier) {
-    val ambientBitmap = remember(bitmap) {
-        bitmap?.let { source ->
-            val width = 72
-            val height = (source.height * width.toFloat() / source.width).roundToInt().coerceAtLeast(1)
-            Bitmap.createScaledBitmap(source, width, height, true).asImageBitmap()
-        }
-    }
+private fun PlayerAmbientBackground(track: MusicTrack, bitmap: Bitmap?, reduceMotion: Boolean, modifier: Modifier = Modifier) {
     Box(modifier) {
-        val artModifier = Modifier.matchParentSize().blur(28.dp).graphicsLayer {
-            scaleX = 1.12f
-            scaleY = 1.12f
-            alpha = 0.72f
-        }.clearAndSetSemantics { }
-        if (ambientBitmap != null) Image(ambientBitmap, null, artModifier, contentScale = ContentScale.Crop)
-        else CoverArt(track.id, artModifier, radius = 0.dp)
+        Crossfade(targetState = bitmap, modifier = Modifier.matchParentSize(),
+            animationSpec = if (reduceMotion) snap() else tween(220), label = "musicAmbientCover") { currentBitmap ->
+            val ambientBitmap = remember(currentBitmap) {
+                currentBitmap?.let { source ->
+                    val width = 72
+                    val height = (source.height * width.toFloat() / source.width).roundToInt().coerceAtLeast(1)
+                    Bitmap.createScaledBitmap(source, width, height, true).asImageBitmap()
+                }
+            }
+            val artModifier = Modifier.fillMaxSize().blur(28.dp).graphicsLayer {
+                scaleX = 1.12f
+                scaleY = 1.12f
+                alpha = 0.72f
+            }.clearAndSetSemantics { }
+            if (ambientBitmap != null) Image(ambientBitmap, null, artModifier, contentScale = ContentScale.Crop)
+            else CoverArt(track.id, artModifier, radius = 0.dp)
+        }
         Box(Modifier.matchParentSize().background(Brush.verticalGradient(
             0f to Color.White.copy(alpha = 0.08f),
             0.58f to Color.White.copy(alpha = 0.03f),
@@ -133,15 +140,18 @@ private fun PlayerAmbientBackground(track: MusicTrack, bitmap: Bitmap?, modifier
 }
 
 @Composable
-private fun PlayerCover(track: MusicTrack, bitmap: Bitmap?, modifier: Modifier = Modifier) {
-    Box(modifier, contentAlignment = Alignment.Center) {
-        val ratio = bitmap?.takeIf { it.width > 0 && it.height > 0 }?.let { it.width.toFloat() / it.height } ?: 1.6f
-        val shape = RoundedCornerShape(16.dp)
-        val coverModifier = Modifier.aspectRatio(ratio)
-            .shadow(20.dp, shape, ambientColor = Color.Black.copy(alpha = 0.16f), spotColor = Color.Black.copy(alpha = 0.22f))
-            .background(Color(0xFFF2F3F3), shape).clip(shape)
-        if (bitmap != null) Image(bitmap.asImageBitmap(), null, coverModifier, contentScale = ContentScale.Fit)
-        else CoverArt(track.id, coverModifier, radius = 16.dp)
+private fun PlayerCover(track: MusicTrack, bitmap: Bitmap?, reduceMotion: Boolean, modifier: Modifier = Modifier) {
+    Crossfade(targetState = bitmap, modifier = modifier,
+        animationSpec = if (reduceMotion) snap() else tween(220), label = "musicMainCover") { currentBitmap ->
+        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            val ratio = currentBitmap?.takeIf { it.width > 0 && it.height > 0 }?.let { it.width.toFloat() / it.height } ?: 1.6f
+            val shape = RoundedCornerShape(16.dp)
+            val coverModifier = Modifier.aspectRatio(ratio)
+                .shadow(20.dp, shape, ambientColor = Color.Black.copy(alpha = 0.16f), spotColor = Color.Black.copy(alpha = 0.22f))
+                .background(Color(0xFFF2F3F3), shape).clip(shape)
+            if (currentBitmap != null) Image(currentBitmap.asImageBitmap(), null, coverModifier, contentScale = ContentScale.Fit)
+            else CoverArt(track.id, coverModifier, radius = 16.dp)
+        }
     }
 }
 

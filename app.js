@@ -82,6 +82,7 @@
   let musicListenSession = null;
   let musicCoverDraft = null;
   let musicProgressDragging = false;
+  const musicCoverRequests = new WeakMap();
 
   function element(tag, className, text) {
     const node = document.createElement(tag);
@@ -1241,22 +1242,49 @@
     return selectedMusicTrack() || musicSuggestion(state.musicListens, musicLibraryTracks())?.track || MUSIC_TRACKS[0];
   }
 
+  function replaceMusicCoverContent(cover, content, animate) {
+    cover.querySelectorAll(":scope > .music-cover-exit").forEach(node => node.remove());
+    const previous = cover.firstElementChild;
+    if (!animate || !previous || reducedMotion() || typeof cover.animate !== "function") {
+      cover.replaceChildren(content);
+      return;
+    }
+    if (getComputedStyle(cover).position === "static") cover.style.position = "relative";
+    const exit = element("span", "music-cover-exit");
+    Object.assign(exit.style, { position: "absolute", inset: "0", display: "grid", placeItems: "center",
+      overflow: "hidden", borderRadius: "inherit", pointerEvents: "none", zIndex: "1" });
+    exit.append(previous.cloneNode(true));
+    cover.replaceChildren(content, exit);
+    const animation = exit.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 220, easing: "ease-out" });
+    animation.addEventListener("finish", () => exit.remove(), { once: true });
+    animation.addEventListener("cancel", () => exit.remove(), { once: true });
+  }
+
   function updateMusicCover(id, track, baseClass = "") {
     const cover = $(id);
-    cover.className = `${baseClass} music-cover ${track.tone || "tone-one"}`.trim();
+    const coverKey = `${track.id}:${track.coverUrl || ""}:${track.tone || ""}:${track.art || ""}`;
+    const current = musicCoverRequests.get(cover);
+    if (current?.key === coverKey) return;
+    const request = (current?.request || 0) + 1;
+    musicCoverRequests.set(cover, { key: coverKey, request });
+    const commit = (content, ratio = null) => {
+      const active = musicCoverRequests.get(cover);
+      if (!active || active.request !== request) return;
+      cover.className = `${baseClass} music-cover ${track.tone || "tone-one"}`.trim();
+      if (ratio) cover.style.setProperty("--cover-ratio", ratio);
+      else cover.style.removeProperty("--cover-ratio");
+      replaceMusicCoverContent(cover, content, id === "music-player-cover" || id === "music-player-ambient");
+    };
     if (track.coverUrl) {
       const image = document.createElement("img");
-      image.addEventListener("load", () => {
-        if (!cover.contains(image)) return;
-        if (image.naturalWidth > 0 && image.naturalHeight > 0) cover.style.setProperty("--cover-ratio", String(image.naturalWidth / image.naturalHeight));
-      });
-      image.src = track.coverUrl;
       image.alt = "";
-      cover.replaceChildren(image);
-    } else {
-      cover.style.removeProperty("--cover-ratio");
-      cover.replaceChildren(icon(track.art || "cover-wave"));
-    }
+      image.addEventListener("load", () => {
+        const ratio = image.naturalWidth > 0 && image.naturalHeight > 0 ? String(image.naturalWidth / image.naturalHeight) : null;
+        commit(image, ratio);
+      }, { once: true });
+      image.addEventListener("error", () => commit(icon(track.art || "cover-wave")), { once: true });
+      image.src = track.coverUrl;
+    } else commit(icon(track.art || "cover-wave"));
   }
 
   function renderMusicFeatured() {

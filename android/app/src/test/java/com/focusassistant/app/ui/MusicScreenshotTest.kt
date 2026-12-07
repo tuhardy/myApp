@@ -26,7 +26,9 @@ import com.focusassistant.app.domain.Period
 import java.io.File
 import java.time.LocalDate
 import java.time.ZoneId
+import kotlinx.coroutines.CompletableDeferred
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -198,6 +200,40 @@ class MusicScreenshotTest {
         } finally {
             File(musicRoot, first.id).deleteRecursively()
             File(musicRoot, second.id).deleteRecursively()
+        }
+    }
+
+    @Test fun uncachedCoverKeepsPreviousBitmapUntilReplacementIsReady() {
+        val first = MusicTrack("cover-gate-a", "封面 A", "测试", 100, coverFile = "cover-gate-a/cover.png")
+        val second = MusicTrack("cover-gate-b", "封面 B", "测试", 100, coverFile = "cover-gate-b/cover.png")
+        val firstBitmap = Bitmap.createBitmap(4, 4, Bitmap.Config.ARGB_8888).apply { eraseColor(Color.RED) }
+        val secondBitmap = Bitmap.createBitmap(4, 4, Bitmap.Config.ARGB_8888).apply { eraseColor(Color.BLUE) }
+        val secondStarted = CompletableDeferred<Unit>()
+        val secondReady = CompletableDeferred<Bitmap>()
+        val selected = mutableStateOf(first)
+        var rendered: Bitmap? = null
+        try {
+            compose.setContent {
+                val bitmap = rememberTrackCoverBitmap(selected.value) { track ->
+                    when (track.id) {
+                        first.id -> firstBitmap
+                        second.id -> {
+                            secondStarted.complete(Unit)
+                            secondReady.await()
+                        }
+                        else -> null
+                    }
+                }
+                SideEffect { rendered = bitmap }
+            }
+            compose.waitUntil(5_000) { rendered === firstBitmap }
+            compose.runOnIdle { selected.value = second }
+            compose.waitUntil(5_000) { secondStarted.isCompleted }
+            compose.runOnIdle { assertSame("新图解码期间不应先显示占位图", firstBitmap, rendered) }
+            compose.runOnIdle { secondReady.complete(secondBitmap) }
+            compose.waitUntil(5_000) { rendered === secondBitmap }
+        } finally {
+            secondReady.cancel()
         }
     }
 

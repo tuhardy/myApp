@@ -826,22 +826,35 @@ private fun SongRow(track: MusicTrack, selected: Boolean, rank: Int? = null, sta
 
 @Composable
 internal fun rememberTrackCoverBitmap(track: MusicTrack): Bitmap? {
-    val context = LocalContext.current
-    val cacheKey = "${track.id}:${track.coverFile}"
-    // produceState 的 value 不会随 key 参数自动重置；按曲目重建状态，避免旧封面触发非空提前返回。
-    val bitmap by key(cacheKey) {
-        produceState<Bitmap?>(musicCoverBitmapCache.get(cacheKey)) {
-            if (value != null) return@produceState
-            value = withContext(Dispatchers.IO) {
-                val file = MusicFiles.cover(context.applicationContext, track) ?: return@withContext null
-                val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-                BitmapFactory.decodeFile(file.path, bounds)
-                if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return@withContext null
-                var sample = 1
-                while (bounds.outWidth / (sample * 2) >= 256 && bounds.outHeight / (sample * 2) >= 256) sample *= 2
-                BitmapFactory.decodeFile(file.path, BitmapFactory.Options().apply { inSampleSize = sample })
-            }?.also { musicCoverBitmapCache.put(cacheKey, it) }
+    val context = LocalContext.current.applicationContext
+    return rememberTrackCoverBitmap(track) { current ->
+        withContext(Dispatchers.IO) {
+            val file = MusicFiles.cover(context, current) ?: return@withContext null
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeFile(file.path, bounds)
+            if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return@withContext null
+            var sample = 1
+            while (bounds.outWidth / (sample * 2) >= 256 && bounds.outHeight / (sample * 2) >= 256) sample *= 2
+            BitmapFactory.decodeFile(file.path, BitmapFactory.Options().apply { inSampleSize = sample })
         }
+    }
+}
+
+@Composable
+internal fun rememberTrackCoverBitmap(track: MusicTrack, load: suspend (MusicTrack) -> Bitmap?): Bitmap? {
+    val cacheKey = "${track.id}:${track.coverFile}"
+    val bitmap by produceState<Bitmap?>(musicCoverBitmapCache.get(cacheKey), cacheKey) {
+        // 只按当前 key 判断缓存；未命中时保留旧图作加载过渡，但不能因此跳过新图加载。
+        val cached = musicCoverBitmapCache.get(cacheKey)
+        if (cached != null) {
+            value = cached
+            return@produceState
+        }
+        if (track.coverFile.isBlank()) {
+            value = null
+            return@produceState
+        }
+        value = load(track)?.also { musicCoverBitmapCache.put(cacheKey, it) }
     }
     return bitmap
 }
