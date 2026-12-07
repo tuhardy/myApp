@@ -1594,6 +1594,35 @@ test("音乐队列编辑保留当前曲，收听记录只累计真实播放时�
   assert.equal(musicListeningSummary(actual, "day", new Date(2026, 9, 30, 12)).plays, 0);
 });
 
+test("推荐候选优先猜真实最爱，无有效记录时回退曲库且不修改输入", () => {
+  const { musicSuggestion } = require("./model.js");
+  const tracks = [
+    { id: "first", title: "甲", artist: "歌手 A", seconds: 100 },
+    { id: "second", title: "乙", artist: "歌手 B", seconds: 200 },
+    { id: "third", title: "丙", artist: "歌手 C", seconds: 300 },
+  ];
+  const at = hour => new Date(Date.UTC(2026, 9, 30, hour)).toISOString();
+  const records = Object.freeze([
+    Object.freeze({ trackId: "second", playedAt: at(8), seconds: 999 }),
+    Object.freeze({ trackId: "first", playedAt: at(9), seconds: 10 }),
+    Object.freeze({ trackId: "first", playedAt: at(10), seconds: 10 }),
+    Object.freeze({ trackId: "missing", playedAt: at(11), seconds: 9999 }),
+  ]);
+  const snapshot = JSON.stringify(records);
+  assert.deepEqual(musicSuggestion(records, tracks), { track: tracks[0], personalized: true });
+  assert.deepEqual(musicSuggestion([
+    { trackId: "first", playedAt: at(9), seconds: 100 },
+    { trackId: "second", playedAt: at(10), seconds: 200 },
+  ], tracks), { track: tracks[1], personalized: true });
+  assert.deepEqual(musicSuggestion([], tracks), { track: tracks[0], personalized: false });
+  assert.deepEqual(musicSuggestion([{ trackId: "missing", playedAt: at(9), seconds: 100 }], tracks),
+    { track: tracks[0], personalized: false });
+  assert.deepEqual(musicSuggestion([{ trackId: "third", playedAt: "invalid", seconds: 100 }], tracks),
+    { track: tracks[0], personalized: false });
+  assert.equal(musicSuggestion(records, []), null);
+  assert.equal(JSON.stringify(records), snapshot);
+});
+
 test("音乐回顾按日周月年过滤并生成播放次数与时长排行", () => {
   const { musicListeningSummary } = require("./model.js");
   const anchor = new Date(2026, 9, 30, 12);

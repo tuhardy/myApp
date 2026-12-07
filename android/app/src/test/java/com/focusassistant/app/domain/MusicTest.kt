@@ -53,6 +53,24 @@ class MusicTest {
             LocalDate.parse("2026-10-30"), utc).ranking.map { it.track.id })
     }
 
+    @Test fun suggestionUsesRealFavoritesAndFallsBackWithoutValidHistory() {
+        val records = listOf(
+            listen("1", "if", "2026-10-30T08:00:00Z", 999),
+            listen("2", "sunny", "2026-10-30T09:00:00Z", 10),
+            listen("3", "sunny", "2026-10-30T10:00:00Z", 10),
+            listen("4", "missing", "2026-10-30T11:00:00Z", 9999)
+        )
+        assertEquals(MusicSuggestion(tracks[0], personalized = true), MusicRecommendation.pick(tracks, records))
+        assertEquals(MusicSuggestion(tracks[1], personalized = true), MusicRecommendation.pick(tracks, listOf(
+            listen("5", "sunny", "2026-10-30T09:00:00Z", 100),
+            listen("6", "if", "2026-10-30T10:00:00Z", 200)
+        )))
+        assertEquals(MusicSuggestion(tracks[0], personalized = false), MusicRecommendation.pick(tracks, emptyList()))
+        assertEquals(MusicSuggestion(tracks[0], personalized = false),
+            MusicRecommendation.pick(tracks, listOf(listen("7", "missing", "2026-10-30T09:00:00Z"))))
+        assertEquals(null, MusicRecommendation.pick(emptyList(), records))
+    }
+
     @Test fun invalidDurationFallsBackAndUnknownTracksAreSkipped() {
         val records = listOf(
             listen("1", "sunny", "2026-10-30T08:00:00Z", -1),

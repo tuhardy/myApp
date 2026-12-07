@@ -90,6 +90,29 @@ class MusicScreenshotTest {
         compose.onNodeWithText("曲库还是空的").assertExists()
     }
 
+    @Test fun recommendationWithoutSelectionSuggestsFavoriteAndStartsPlayback() {
+        val state = MusicUiState()
+        render(state)
+        compose.onNodeWithText("猜你喜欢").assertExists()
+        compose.onNodeWithText("还没有本机歌曲").assertDoesNotExist()
+        capture("music-recommend-suggestion")
+        compose.onNodeWithContentDescription("播放《测试歌曲0》").performClick()
+        compose.runOnIdle { assertEquals("track-0", state.selectedTrackId) }
+    }
+
+    @Test fun recommendationWithoutListensUsesGenericSuggestion() {
+        val state = MusicUiState().apply { selectedTrackId = "missing" }
+        compose.setContent {
+            FocusTheme {
+                MusicScreen(tracks, emptyList(), emptyList(), state, today,
+                    onPlay = { track -> state.selectedTrackId = track.id; state.playing = true })
+            }
+        }
+        compose.onNodeWithText("为你推荐").assertExists()
+        compose.onNodeWithText("还没有本机歌曲").assertDoesNotExist()
+        compose.onNodeWithContentDescription("播放《测试歌曲0》").assertExists()
+    }
+
     @Test fun recommendationAndLibraryTabsUsePrototypeDensity() {
         val state = MusicUiState().apply {
             selectedTrackId = "track-0"

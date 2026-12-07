@@ -506,8 +506,12 @@ private fun RecommendationPanel(tracks: List<MusicTrack>, listens: List<MusicLis
     onPlay: (MusicTrack) -> Unit, onToggle: () -> Unit, onOpenPlayer: () -> Unit,
     onPrevious: () -> Unit, onNext: () -> Unit, onSeek: (Long) -> Unit) {
     val current = tracks.find { it.id == state.selectedTrackId }
-    if (current == null) EmptyCard("还没有本机歌曲", "导入后可在这里播放应用私有目录中的真实音频。", Modifier.padding(top = 16.dp))
-    else CurrentPlaybackCard(current, state.playback, onOpenPlayer, onToggle, onPrevious, onNext, onSeek)
+    if (current != null) CurrentPlaybackCard(current, state.playback, onOpenPlayer, onToggle, onPrevious, onNext, onSeek)
+    else {
+        val suggestion = MusicRecommendation.pick(tracks, listens)
+        if (suggestion == null) EmptyCard("还没有本机歌曲", "导入后可在这里播放应用私有目录中的真实音频。", Modifier.padding(top = 16.dp))
+        else SuggestedTrackCard(suggestion, onPlay)
+    }
 
     MusicSectionHeading("为你精选", action = if (tracks.size > 6) "换一批" else null) {
         if (tracks.isNotEmpty()) state.featuredOffset = (state.featuredOffset + 6) % tracks.size
@@ -546,6 +550,33 @@ private fun FeaturedShelf(tracks: List<MusicTrack>, recentIds: Set<String>, sele
                 Text(track.artist, color = MusicMuted, fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Text(if (track.id in recentIds) "近期常听" else "本机曲库", color = MusicAccentInk, fontSize = 9.sp,
                     modifier = Modifier.padding(top = 2.dp))
+            }
+        }
+    }
+}
+
+@Composable
+private fun SuggestedTrackCard(suggestion: MusicSuggestion, onPlay: (MusicTrack) -> Unit) {
+    val track = suggestion.track
+    Column(Modifier.fillMaxWidth().padding(top = 16.dp).clip(RoundedCornerShape(20.dp))
+        .border(1.dp, Color(0xFFF2E5DE), RoundedCornerShape(20.dp)).background(Color(0xFFFFF8F4)).padding(14.dp)) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.size(5.dp).clip(CircleShape).background(MusicOrange))
+            Text(if (suggestion.personalized) "猜你喜欢" else "为你推荐", color = MusicAccentInk, fontSize = 10.sp,
+                modifier = Modifier.padding(start = 6.dp).weight(1f))
+            Text("点击歌曲开始播放", color = MusicMuted, fontSize = 9.sp)
+        }
+        Row(Modifier.fillMaxWidth().padding(top = 12.dp).clickable { onPlay(track) }, verticalAlignment = Alignment.CenterVertically) {
+            TrackCoverArt(track, Modifier.size(104.dp), radius = 16.dp)
+            Column(Modifier.weight(1f).padding(start = 13.dp)) {
+                Text(track.title, fontSize = 20.sp, lineHeight = 25.sp, fontWeight = FontWeight.SemiBold,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(track.artist, color = MusicMuted, fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(top = 3.dp))
+                FilledIconButton(onClick = { onPlay(track) }, Modifier.padding(top = 8.dp).size(40.dp), shape = CircleShape,
+                    colors = IconButtonDefaults.filledIconButtonColors(containerColor = Ink, contentColor = Color.White)) {
+                    Icon(Icons.Outlined.PlayArrow, "播放《${track.title}》", Modifier.size(16.dp))
+                }
             }
         }
     }

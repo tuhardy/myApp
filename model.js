@@ -1921,6 +1921,26 @@
     return { playedAt, track, seconds };
   }
 
+  /** 无当前歌曲时：有效记录按次数、累计秒数选“猜你喜欢”；否则回退曲库第一首。 */
+  function musicSuggestion(records, tracks = MUSIC_TRACKS) {
+    if (!tracks.length) return null;
+    const byId = new Map(tracks.map(track => [track.id, track]));
+    const byTrack = new Map();
+    for (const record of Array.isArray(records) ? records : []) {
+      const playedAt = new Date(record?.playedAt);
+      const track = byId.get(record?.trackId);
+      if (!track || !Number.isFinite(playedAt.getTime())) continue;
+      const listenedSeconds = Number.isFinite(record.seconds) && record.seconds >= 0 ? record.seconds : track.seconds;
+      const current = byTrack.get(track.id) ?? { track, plays: 0, seconds: 0 };
+      current.plays += 1;
+      current.seconds += listenedSeconds;
+      byTrack.set(track.id, current);
+    }
+    const favorite = [...byTrack.values()].sort((left, right) => right.plays - left.plays || right.seconds - left.seconds
+      || left.track.title.localeCompare(right.track.title, "zh-CN") || left.track.artist.localeCompare(right.track.artist, "zh-CN"))[0]?.track;
+    return { track: favorite || tracks[0], personalized: Boolean(favorite) };
+  }
+
   /** 按周期聚合歌曲；名次先看播放次数，再看累计秒数，日均只计有收听的自然日。 */
   function musicListeningSummary(records, period, anchor, tracks = MUSIC_TRACKS) {
     const { start, end } = periodRange(period, anchor);
@@ -2033,7 +2053,7 @@
     allTimeRecords, allTimeRange, focusMonthlyTrend, shiftPeriodAnchor, comparePeriods,
     MUSIC_TRACKS, MUSIC_PLAY_MODES, MUSIC_PLAYLIST_NAME_MAX, initialMusicPlaylists, validateMusicPlaylist, musicQueueMove, musicQueueSections, musicQueueMoveUpcoming, musicQueueRemove, musicQueueClearUpcoming, musicQueueNextId, musicListenSeconds, musicListenRecordable,
     parseBilibiliMusicEntry, bilibiliMusicCandidateTitle, BILIBILI_MUSIC_CACHE_DEPTH, bilibiliMusicCacheCid, importedBilibiliMusicCids, bilibiliMusicSourceCid, bilibiliMusicCacheRoots,
-    initialMusicListens, musicListeningSummary, musicListeningTrend, compareMusicListening,
+    initialMusicListens, musicSuggestion, musicListeningSummary, musicListeningTrend, compareMusicListening,
     completeTask, setTaskStep, reopenTask, groupCompletedTasks, completedTaskDate, selectCompletedTasks,
     HABIT_WEEKDAYS, initialHabitBook, validateHabit, habitFrequency, isHabitScheduled, habitChecked, setHabitCheckin, habitWeek, habitMonth, habitDaySummary,
     DIARY_LIMITS, initialDiaryEntries, diaryEntryDate, parseDiaryDateQuery, validateDiaryEntry, selectDiaryEntries, trashedDiaryEntries, listDiaryDrafts, moveDiaryToTrash, restoreDiaryEntry,

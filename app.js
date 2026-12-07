@@ -7,7 +7,7 @@
     latestProjectProgress, allTimeFocusSummary, allTimeRecords, allTimeRange, focusMonthlyTrend, shiftPeriodAnchor, comparePeriods,
     MUSIC_TRACKS, MUSIC_PLAY_MODES, initialMusicPlaylists, validateMusicPlaylist, musicQueueMove, musicQueueSections, musicQueueMoveUpcoming, musicQueueRemove, musicQueueClearUpcoming, musicQueueNextId, musicListenSeconds, musicListenRecordable,
     parseBilibiliMusicEntry, bilibiliMusicCandidateTitle, BILIBILI_MUSIC_CACHE_DEPTH, bilibiliMusicCacheCid, importedBilibiliMusicCids, bilibiliMusicSourceCid, bilibiliMusicCacheRoots,
-    initialMusicListens, musicListeningSummary, musicListeningTrend, compareMusicListening } = FocusModel;
+    initialMusicListens, musicSuggestion, musicListeningSummary, musicListeningTrend, compareMusicListening } = FocusModel;
   const UI = Object.freeze({ tickMs: 250, toastMs: 3400, ringRadius: 118, tickRadius: 134, initialGoalMinutes: 240, gaugeTicks: 20, goalTicks: 40, minutesPerHour: 60, finishRevealMs: 900,
     recordPageSize: 20, exportReleaseMs: 60000, weekDays: 7, minYear: 1900, maxYear: 2100,
     heatLevels: 4, chartAxisLabels: 5, fullCircle: 360, jsonIndent: 2, pickerYears: 12, jumpOffset: 12, musicRankPageSize: 10 });
@@ -1232,8 +1232,13 @@
     }, "删除");
   }
 
+  function selectedMusicTrack() {
+    if (!state.musicTrack) return null;
+    return musicLibraryTracks().find(track => track.id === state.musicTrack.id) || null;
+  }
+
   function currentMusicTrack() {
-    return musicLibraryTracks().find(track => track.id === state.musicTrack.id) || state.musicTrack;
+    return selectedMusicTrack() || musicSuggestion(state.musicListens, musicLibraryTracks())?.track || MUSIC_TRACKS[0];
   }
 
   function updateMusicCover(id, track, baseClass = "") {
@@ -1324,13 +1329,15 @@
   }
 
   function renderMusic() {
-    const playerOpen = state.musicPlayerOpen;
+    const selectedTrack = selectedMusicTrack();
+    const suggestion = selectedTrack ? null : musicSuggestion(state.musicListens, musicLibraryTracks());
+    const playerOpen = state.musicPlayerOpen && Boolean(selectedTrack);
     const detailOpen = !playerOpen && Boolean(state.musicPlaylist);
     const phone = document.querySelector(".phone");
     phone.classList.toggle("music-active", !$("page-music").hidden);
     phone.classList.toggle("music-player-open", playerOpen);
     $("music-player-screen").hidden = !playerOpen;
-    $("music-mini").hidden = $("page-music").hidden || playerOpen;
+    $("music-mini").hidden = $("page-music").hidden || playerOpen || !selectedTrack;
     $("music-mini").dataset.playing = String(state.musicPlaying);
     $("music-main-header").hidden = detailOpen || playerOpen;
     $("music-main-header").classList.toggle("history-mode", state.musicTab === "history");
@@ -1346,13 +1353,21 @@
       tab.tabIndex = selected ? 0 : -1;
     });
     document.querySelectorAll("[data-music-panel]").forEach(panel => { panel.hidden = panel.dataset.musicPanel !== state.musicTab; });
-    const action = state.musicPlaying ? "暂停" : "播放";
-    const iconHref = state.musicPlaying ? "#i-pause" : "#i-play";
-    const playbackSuffix = musicAudio && musicAudioTrackId === state.musicTrack.id ? "" : "，界面演示";
+    const track = currentMusicTrack();
+    const action = suggestion ? "播放" : state.musicPlaying ? "暂停" : "播放";
+    const iconHref = !suggestion && state.musicPlaying ? "#i-pause" : "#i-play";
+    const playbackSuffix = selectedTrack && musicAudio && musicAudioTrackId === selectedTrack.id ? "" : "，界面演示";
     ["music-main-toggle", "music-mini-toggle", "music-player-toggle"].forEach(id => $(id).setAttribute("aria-label", `${action}${playbackSuffix}`));
     ["music-main-toggle-icon", "music-mini-toggle-icon", "music-player-toggle-icon"].forEach(id => $(id).setAttribute("href", iconHref));
-    const track = currentMusicTrack();
-    $("music-playing-label").textContent = state.musicPlaying ? "正在播放" : "继续播放";
+    if (suggestion) $("music-main-toggle").setAttribute("aria-label", `播放《${track.title}》`);
+    $("music-playing-label").textContent = suggestion ? (suggestion.personalized ? "猜你喜欢" : "为你推荐")
+      : state.musicPlaying ? "正在播放" : "继续播放";
+    $("music-current-hint").textContent = suggestion ? "点击歌曲开始播放" : "点击歌曲打开完整播放器";
+    $("music-main-previous").hidden = Boolean(suggestion);
+    $("music-main-next").hidden = Boolean(suggestion);
+    document.querySelector(".music-main-progress").hidden = Boolean(suggestion);
+    if (suggestion) $("music-current-open").setAttribute("aria-label", `播放《${track.title}》`);
+    else $("music-current-open").removeAttribute("aria-label");
     $("music-track-title").textContent = track.title;
     $("music-track-artist").textContent = track.artist;
     $("music-mini-title").textContent = track.title;
@@ -1373,13 +1388,18 @@
       if (status) status.textContent = state.musicPlaying ? "正在播放" : "已暂停";
     }
     document.querySelectorAll("[data-music-track]").forEach(button => {
-      button.classList.toggle("current", state.musicTrack.id
-        ? button.dataset.musicTrackId === state.musicTrack.id
-        : button.dataset.musicTrack === state.musicTrack.title && button.dataset.musicArtist === state.musicTrack.artist);
+      button.classList.toggle("current", Boolean(selectedTrack) && button.dataset.musicTrackId === selectedTrack.id);
     });
   }
 
   function openMusicPlayer() {
+    const selected = selectedMusicTrack();
+    if (!selected) {
+      state.musicPlayerOpen = false;
+      const suggestion = musicSuggestion(state.musicListens, musicLibraryTracks());
+      if (suggestion) playMusicTrack(suggestion.track);
+      return;
+    }
     state.musicPlayerOpen = true;
     state.musicPlaylist = null;
     renderMusic();
@@ -1424,8 +1444,13 @@
   }
 
   function toggleMusicPlayback() {
-    const track = musicLibraryTracks().find(item => item.id === state.musicTrack.id);
-    if (track && track.sourceFile) {
+    const track = selectedMusicTrack();
+    if (!track) {
+      const suggestion = musicSuggestion(state.musicListens, musicLibraryTracks());
+      if (suggestion) playMusicTrack(suggestion.track);
+      return;
+    }
+    if (track.sourceFile) {
       if (!musicAudio || musicAudioTrackId !== track.id) {
         playMusicTrack(track);
         return;

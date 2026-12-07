@@ -145,6 +145,27 @@ object BilibiliMusicImport {
     }
 }
 data class MusicRankedTrack(val track: MusicTrack, val plays: Int, val seconds: Long, val lastPlayedAt: Long)
+data class MusicSuggestion(val track: MusicTrack, val personalized: Boolean)
+
+object MusicRecommendation {
+    /** 与浏览器同口径：有效记录按次数、累计秒数选真实最爱；无记录时回退曲库第一首。 */
+    fun pick(tracks: List<MusicTrack>, records: List<MusicListen>): MusicSuggestion? {
+        if (tracks.isEmpty()) return null
+        val byId = tracks.associateBy { it.id }
+        val plays = mutableMapOf<String, Int>()
+        val seconds = mutableMapOf<String, Long>()
+        records.forEach { record ->
+            val track = byId[record.trackId] ?: return@forEach
+            plays[track.id] = (plays[track.id] ?: 0) + 1
+            seconds[track.id] = (seconds[track.id] ?: 0L) + (record.seconds?.takeIf { it >= 0 } ?: track.durationSeconds)
+        }
+        val favorite = tracks.filter { it.id in plays }.sortedWith(compareByDescending<MusicTrack> { plays[it.id] ?: 0 }
+            .thenByDescending { seconds[it.id] ?: 0L }.thenBy { it.title }.thenBy { it.artist }).firstOrNull()
+        return if (favorite != null) MusicSuggestion(favorite, personalized = true)
+        else MusicSuggestion(tracks.first(), personalized = false)
+    }
+}
+
 data class MusicSummary(
     val plays: Int,
     val seconds: Long,
