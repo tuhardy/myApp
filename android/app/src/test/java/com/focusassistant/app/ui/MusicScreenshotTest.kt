@@ -2,7 +2,10 @@ package com.focusassistant.app.ui
 
 import android.graphics.Bitmap
 import android.graphics.Canvas
+import android.graphics.Color
 import androidx.activity.ComponentActivity
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
@@ -162,6 +165,40 @@ class MusicScreenshotTest {
         capture("music-immersive-player")
         compose.onNodeWithContentDescription("返回声音馆").performClick()
         compose.runOnIdle { assertEquals(false, state.playerOpen) }
+    }
+
+    @Test fun coverBitmapChangesWithTrackAndClearsWhenCoverIsMissing() {
+        val musicRoot = File(compose.activity.filesDir, "music")
+        val first = MusicTrack("cover-test-a", "封面 A", "测试", 100, coverFile = "cover-test-a/cover.png")
+        val second = MusicTrack("cover-test-b", "封面 B", "测试", 100, coverFile = "cover-test-b/cover.png")
+        val withoutCover = MusicTrack("cover-test-empty", "无封面", "测试", 100)
+        fun writeCover(track: MusicTrack, color: Int) {
+            val target = File(musicRoot, track.coverFile)
+            target.parentFile?.mkdirs()
+            val bitmap = Bitmap.createBitmap(8, 12, Bitmap.Config.ARGB_8888).apply { eraseColor(color) }
+            target.outputStream().use { assertTrue(bitmap.compress(Bitmap.CompressFormat.PNG, 100, it)) }
+            bitmap.recycle()
+        }
+        writeCover(first, Color.RED)
+        writeCover(second, Color.BLUE)
+        val selected = mutableStateOf(first)
+        var rendered: Bitmap? = null
+        try {
+            compose.setContent {
+                val bitmap = rememberTrackCoverBitmap(selected.value)
+                SideEffect { rendered = bitmap }
+            }
+            compose.waitUntil(5_000) { rendered?.getPixel(0, 0) == Color.RED }
+            compose.runOnIdle { selected.value = second }
+            compose.waitUntil(5_000) { rendered?.getPixel(0, 0) == Color.BLUE }
+            compose.runOnIdle { selected.value = withoutCover }
+            compose.waitUntil(5_000) { rendered == null }
+            compose.runOnIdle { selected.value = first }
+            compose.waitUntil(5_000) { rendered?.getPixel(0, 0) == Color.RED }
+        } finally {
+            File(musicRoot, first.id).deleteRecursively()
+            File(musicRoot, second.id).deleteRecursively()
+        }
     }
 
     @Test fun playlistOpensDetailAndSelectsTrack() {
