@@ -1700,7 +1700,7 @@ test("周期平移按日周月年整段移动，环比与上一周期对比且�
   assert.deepEqual(comparePeriods(records, { period: "day", anchor }), { current: 0, previous: 0, difference: 0 });
 });
 
-const { diaryStreak, validateAssetAccount, validateAssetSnapshot, validateWish, latestBalance, assetSummary, netWorthSeries, netWorthYearSummary, wishProgress,
+const { diaryStreak, validateAssetAccount, validateAssetSnapshot, validateWish, latestBalance, assetSummary, assetMonthComparison, netWorthSeries, netWorthYearSummary, wishProgress,
   initialAssetAccounts, initialAssetSnapshots, initialWishes } = require("./model.js");
 
 test("资产汇总：负债计负，本月变化对比上月月末，上月无数据时百分比为 null", () => {
@@ -1716,6 +1716,23 @@ test("资产汇总：负债计负，本月变化对比上月月末，上月无�
   assert.equal(fresh.monthPct, null);
   assert.equal(latestBalance(snaps, "a", "2026-09-30"), 10000);
   assert.equal(latestBalance(snaps, "missing", "2026-10-21"), 0);
+});
+
+test("所选月份环比使用上一个自然月月末，本月取今天且零基准不计算百分比", () => {
+  const now = new Date(2026, 9, 21, 12);
+  const accounts = [{ id: "a", kind: "bank" }, { id: "d", kind: "debt" }];
+  const snaps = [
+    { accountId: "a", date: "2026-08-10", amount: 500 },
+    { accountId: "a", date: "2026-09-10", amount: 1000 }, { accountId: "d", date: "2026-09-12", amount: 200 },
+    { accountId: "a", date: "2026-10-10", amount: 1200 }, { accountId: "a", date: "2026-10-30", amount: 9999 },
+  ];
+  assert.deepEqual(assetMonthComparison(accounts, snaps, "2026-10", now), { monthChange: 200, monthPct: 0.25 });
+  assert.deepEqual(assetMonthComparison(accounts, snaps, "2026-09", now), { monthChange: 300, monthPct: 0.6 });
+  assert.deepEqual(assetMonthComparison(accounts, snaps, "2026-08", now), { monthChange: null, monthPct: null });
+  const zeroBase = [{ accountId: "a", date: "2026-09-01", amount: 0 }, { accountId: "a", date: "2026-10-01", amount: 500 }];
+  assert.deepEqual(assetMonthComparison(accounts, zeroBase, "2026-10", now), { monthChange: 500, monthPct: null });
+  assert.throws(() => assetMonthComparison(accounts, snaps, "2026-11", now), /晚于本月/);
+  assert.throws(() => assetMonthComparison(accounts, snaps, "2026-13", now), /有效的统计月份/);
 });
 
 test("净值曲线按月末沿用最近快照，附当月备注", () => {

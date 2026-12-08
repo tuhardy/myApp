@@ -5,6 +5,7 @@ import android.graphics.Canvas
 import androidx.activity.ComponentActivity
 import androidx.compose.ui.test.*
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import com.focusassistant.app.domain.*
 import java.io.File
@@ -91,6 +92,13 @@ class ProfileScreenshotTest {
         compose.onNodeWithText("近 6 个月").assertExists()
         compose.onNodeWithContentDescription("收起趋势").assertExists()
         compose.onNode(hasContentDescription("${today.year}年${today.monthValue}月")).assertExists()
+        val chart = compose.onNode(hasContentDescription("净资产走势", substring = true))
+        val first = AssetRules.series(book, today).first()
+        chart.performTouchInput { click(Offset(width / 12f, center.y)) }
+        val comparison = AssetRules.monthComparison(book, first.month, today)
+        val change = requireNotNull(comparison.changeCents)
+        val arrow = if (change > 0) "↑" else if (change < 0) "↓" else "→"
+        compose.onNodeWithText("${first.month.year}年${first.month.monthValue}月 · ${AssetRules.money(first.netCents)} · 较上月 $arrow ${AssetRules.money(change, sign = true)}", substring = true).assertExists()
         compose.onNodeWithText("年度").performClick()
         compose.onNode(hasContentDescription("${today.year}年12月")).assertExists()
         capture("profile-networth-annual")
@@ -109,6 +117,7 @@ class ProfileScreenshotTest {
         compose.onNodeWithText("年度").performClick()
         compose.onNode(hasContentDescription("${today.year}年12月")).assertExists()
         compose.onNodeWithText("年度变化 · 金额已隐藏").assertExists()
+        compose.onNodeWithText("较上月 · 金额及百分比已隐藏", substring = true).assertExists()
         compose.onNode(hasContentDescription("净资产走势", substring = true) and hasContentDescription("¥")).assertDoesNotExist()
         capture("profile-networth-hidden-year")
     }

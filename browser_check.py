@@ -2198,6 +2198,7 @@ def check_profile_assets(browser, errors):
     current_year_month = page.evaluate("`${new Date().getFullYear()}-${String(new Date().getMonth() + 1).padStart(2, '0')}`")
     current_month_label = f"{int(current_year_month[5:])}月"
     expect(page.locator("#asset-chart-readout")).to_contain_text(f"{current_year_month[:4]}年{current_month_label}")
+    expect(page.locator("#asset-chart-readout")).to_contain_text("较上月")
     expect(page.locator("#asset-total")).to_be_visible()
     expect(page.locator("#asset-debt")).to_be_visible()
     expect(page.locator("#asset-total")).to_have_css("white-space", "nowrap")
@@ -2214,6 +2215,15 @@ def check_profile_assets(browser, errors):
     chart_box = page.locator("#asset-sparkline").bounding_box()
     page.mouse.click(chart_box["x"] + chart_box["width"] / 12, chart_box["y"] + chart_box["height"] / 2)
     expect(page.locator("#asset-labels button").first).to_have_attribute("aria-pressed", "true")
+    expect(page.locator("#asset-chart-readout")).to_contain_text("较上月")
+    first_month = page.evaluate("FocusModel.netWorthSeries(FocusModel.initialAssetAccounts(), FocusModel.initialAssetSnapshots(), 6, new Date())[0].month")
+    expected_comparison = page.evaluate("month => FocusModel.assetMonthComparison(FocusModel.initialAssetAccounts(), FocusModel.initialAssetSnapshots(), month, new Date())", first_month)
+    expect(page.locator("#asset-chart-readout")).to_contain_text(f"{first_month[:4]}年{int(first_month[5:])}月")
+    if expected_comparison["monthChange"] is None:
+        expect(page.locator("#asset-chart-readout")).to_contain_text("较上月暂无对比")
+    else:
+        expect(page.locator("#asset-chart-readout")).to_contain_text("较上月")
+        assert "¥" in page.locator("#asset-chart-readout").inner_text()
     page.mouse.click(chart_box["x"] + chart_box["width"] * 11 / 12, chart_box["y"] + chart_box["height"] / 2)
     expect(page.locator("#asset-labels button").last).to_have_attribute("aria-pressed", "true")
     page.set_viewport_size({"width": 320, "height": MOBILE_HEIGHT})
@@ -2290,6 +2300,7 @@ def check_profile_assets(browser, errors):
     expect(page.locator("#asset-total")).to_have_css("white-space", "nowrap")
     expect(page.locator("#asset-debt")).to_have_css("white-space", "nowrap")
     expect(page.locator("#asset-chart-readout")).to_contain_text("金额已隐藏")
+    expect(page.locator("#asset-chart-readout")).not_to_contain_text(re.compile(r"\d+(?:\.\d+)?%"))
     expect(page.locator("#asset-mini-trend")).to_have_attribute("aria-hidden", "true")
     expect(page.locator("#asset-trend-detail")).to_have_attribute("hidden", "")
     expect(page.locator("#asset-trend-toggle")).not_to_contain_text(re.compile(r"¥|\d+%"))

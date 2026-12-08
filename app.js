@@ -5508,7 +5508,11 @@
     const label = point ? `${Number(point.month.slice(5))}月` : "暂无记录";
     const value = point && !state.hideAmounts ? money(point.net) : state.hideAmounts && point ? "金额已隐藏" : "暂无记录";
     const readout = $("asset-chart-readout");
-    readout.textContent = point ? `${point.month.slice(0, 4)}年${label} · ${value}` : "还没有余额记录。添加账户并记下余额后，这里会显示历史。";
+    const comparison = point ? FocusModel.assetMonthComparison(state.assetAccounts, state.assetSnapshots, point.month, now) : null;
+    const comparisonText = !comparison || comparison.monthChange === null ? "较上月暂无对比"
+      : state.hideAmounts ? "较上月 · 金额及百分比已隐藏"
+        : `较上月 ${comparison.monthChange > 0 ? "↑" : comparison.monthChange < 0 ? "↓" : "→"} ${money(comparison.monthChange, { sign: true })}${comparison.monthPct === null ? "" : ` · ${(comparison.monthPct * 100).toFixed(1)}%`}`;
+    readout.textContent = point ? `${point.month.slice(0, 4)}年${label} · ${value} · ${comparisonText}` : "还没有余额记录。添加账户并记下余额后，这里会显示历史。";
     chart.setAttribute("aria-valuetext", readout.textContent);
     chart.setAttribute("aria-label", `${state.assetPeriod === "year" ? `${state.assetYear}年` : "近 6 个月"}净资产走势。${readout.textContent}`);
     chart.tabIndex = state.assetTrendOpen && known.length ? 0 : -1;

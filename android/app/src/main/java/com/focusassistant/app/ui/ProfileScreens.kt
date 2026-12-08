@@ -5,6 +5,9 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.focusable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -37,16 +40,28 @@ import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onKeyEvent
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.input.pointer.PointerInputScope
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.progressBarRangeInfo
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.setProgress
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -59,6 +74,8 @@ import java.time.LocalDate
 import java.time.YearMonth
 import java.time.ZoneId
 import java.util.Locale
+import kotlin.math.abs
+import kotlin.math.roundToInt
 
 /*
  * 「我的」页：与浏览器原型 #page-profile 同一布局（身份 → 净资产 → 心愿 → 生活概览 → 设置 → 隐私小字）。
@@ -163,6 +180,20 @@ private fun NetWorthCard(book: AssetBook, today: LocalDate, hide: Boolean, onTog
     val knownCount = series.count { it.known }
     val empty = book.accounts.isEmpty()
     val change = summary.monthChangeCents
+    val selectedComparison = selected?.let { AssetRules.monthComparison(book, it.month, today) }
+    val comparisonText = when {
+        selectedComparison?.changeCents == null -> "较上月暂无对比"
+        hide -> "较上月 · 金额及百分比已隐藏"
+        else -> {
+            val amount = requireNotNull(selectedComparison?.changeCents)
+            val pct = selectedComparison?.ratio?.let { String.format(Locale.ROOT, " · %.1f%%", it * 100) }.orEmpty()
+            "较上月 ${if (amount > 0) "↑" else if (amount < 0) "↓" else "→"} ${AssetRules.money(amount, sign = true)}$pct"
+        }
+    }
+    val selectedReadout = selected?.let { "${it.month.year}年${it.month.monthValue}月 · ${shownMoney(it.netCents, hide)} · $comparisonText" }
+        ?: "还没有余额记录。添加账户并记下余额后，这里会显示历史。"
+    val selectedReadoutDescription = selected?.let { "${it.month.year}年${it.month.monthValue}月 · ${if (hide) "金额已隐藏" else AssetRules.money(it.netCents)} · $comparisonText" }
+        ?: selectedReadout
     if (showSingleMonthInfo) AlertDialog(
         onDismissRequest = { showSingleMonthInfo = false }, containerColor = Color.White,
         title = { Text("为什么图表只有一个点？", fontSize = 22.sp, fontWeight = FontWeight.SemiBold) },
@@ -214,10 +245,53 @@ private fun NetWorthCard(book: AssetBook, today: LocalDate, hide: Boolean, onTog
                     TextButton(enabled = year < today.year, onClick = { year++; selectedMonthKey = null }) { Text("›") }
                 }
                 val trend = series.filter { it.known }.joinToString("，") { "${it.month.monthValue}月 ${AssetRules.money(it.netCents)}" }
+                val knownPoints = series.filter { it.known }
                 Box(Modifier.fillMaxWidth().padding(top = 4.dp).clip(RoundedCornerShape(12.dp)).background(Color(0xFFFFFDFB)).border(1.dp, CardLine, RoundedCornerShape(12.dp)).padding(horizontal = 8.dp, vertical = 5.dp)) {
-                    Sparkline(series, Modifier.fillMaxWidth().height(80.dp).clearAndSetSemantics {
-                        contentDescription = "${if (annual) "$year 年" else "近 6 个月"}净资产走势${if (hide || trend.isEmpty()) "" else "：$trend"}"
-                    }, selected?.month, showGrid = true)
+                    Sparkline(series, Modifier.fillMaxWidth().height(80.dp)
+                        .pointerInput(series) { scrubAssetMonths(series) { selectedMonthKey = it.toString() } }
+                        .onKeyEvent { event ->
+                            if (event.type != KeyEventType.KeyDown || knownPoints.isEmpty()) return@onKeyEvent false
+                            val current = knownPoints.indexOfFirst { it.month == selected?.month }.coerceAtLeast(0)
+                            val next = when (event.key) {
+                                Key.DirectionLeft, Key.DirectionDown -> (current - 1).coerceAtLeast(0)
+                                Key.DirectionRight, Key.DirectionUp -> (current + 1).coerceAtMost(knownPoints.lastIndex)
+                                Key.MoveHome -> 0
+                                Key.MoveEnd -> knownPoints.lastIndex
+                                else -> return@onKeyEvent false
+                            }
+                            selectedMonthKey = knownPoints[next].month.toString()
+                            true
+                        }
+                        .focusable(enabled = knownPoints.isNotEmpty())
+                        .semantics {
+                            contentDescription = "${if (annual) "$year 年" else "近 6 个月"}净资产走势${if (hide || trend.isEmpty()) "" else "：$trend"}"
+                            stateDescription = selectedReadoutDescription
+                            progressBarRangeInfo = ProgressBarRangeInfo(series.indexOfFirst { it.month == selected?.month }.coerceAtLeast(0).toFloat(), 0f..series.lastIndex.toFloat(), (series.size - 2).coerceAtLeast(0))
+                            setProgress { value ->
+                                val target = value.roundToInt().coerceIn(0, series.lastIndex)
+                                val point = series.withIndex().filter { it.value.known }.minByOrNull { abs(it.index - target) }
+                                if (point == null) false else {
+                                    selectedMonthKey = point.value.month.toString()
+                                    true
+                                }
+                            }
+                            customActions = listOf(
+                                CustomAccessibilityAction("上一月") {
+                                    val current = knownPoints.indexOfFirst { it.month == selected?.month }
+                                    if (current <= 0) false else {
+                                        selectedMonthKey = knownPoints[current - 1].month.toString()
+                                        true
+                                    }
+                                },
+                                CustomAccessibilityAction("下一月") {
+                                    val current = knownPoints.indexOfFirst { it.month == selected?.month }
+                                    if (current >= knownPoints.lastIndex) false else {
+                                        selectedMonthKey = knownPoints[current + 1].month.toString()
+                                        true
+                                    }
+                                }
+                            )
+                        }, selected?.month, showGrid = true)
                 }
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                     series.forEach { point ->
@@ -231,11 +305,10 @@ private fun NetWorthCard(book: AssetBook, today: LocalDate, hide: Boolean, onTog
                         }
                     }
                 }
-                Text(selected?.let { "${it.month.year}年${it.month.monthValue}月 · ${shownMoney(it.netCents, hide)}" } ?: "还没有余额记录。添加账户并记下余额后，这里会显示历史。", fontSize = 11.sp, color = Ink,
+                Text(selectedReadout, fontSize = 11.sp, color = Ink,
                     modifier = Modifier.padding(top = 2.dp).clearAndSetSemantics {
                         liveRegion = LiveRegionMode.Polite
-                        contentDescription = selected?.let { "${it.month.year}年${it.month.monthValue}月 · ${if (hide) "金额已隐藏" else AssetRules.money(it.netCents)}" }
-                            ?: "还没有余额记录。添加账户并记下余额后，这里会显示历史。"
+                        contentDescription = selectedReadoutDescription
                     })
                 Row(Modifier.fillMaxWidth().heightIn(min = 24.dp), verticalAlignment = Alignment.CenterVertically) {
                     Text(if (knownCount == 0) "记下余额后即可开始查看历史。" else if (knownCount == 1) "已显示单月余额" else "点选图表或月份查看净资产", fontSize = 10.sp, color = Muted, modifier = Modifier.weight(1f))
@@ -277,6 +350,26 @@ private fun NetWorthCard(book: AssetBook, today: LocalDate, hide: Boolean, onTog
                     modifier = Modifier.fillMaxWidth().heightIn(min = 44.dp)
                 ) { Text("更新余额", fontSize = 11.sp, fontWeight = FontWeight.Medium, maxLines = 1) }
             }
+        }
+    }
+}
+
+/** 点按或按住左右滑动选择最近的已知月份；不消费事件，纵向滚动仍交给列表。 */
+private suspend fun PointerInputScope.scrubAssetMonths(series: List<NetWorthPoint>, onMonth: (YearMonth) -> Unit) {
+    if (series.isEmpty()) return
+    fun select(x: Float) {
+        val ratio = (x / size.width.toFloat().coerceAtLeast(1f)).coerceIn(0f, 1f)
+        val nearest = series.withIndex().filter { it.value.known }
+            .minByOrNull { abs((it.index + .5f) / series.size - ratio) } ?: return
+        onMonth(nearest.value.month)
+    }
+    awaitEachGesture {
+        val down = awaitFirstDown(requireUnconsumed = false)
+        select(down.position.x)
+        while (true) {
+            val change = awaitPointerEvent().changes.firstOrNull { it.id == down.id } ?: break
+            if (!change.pressed) break
+            select(change.position.x)
         }
     }
 }

@@ -58,6 +58,30 @@ class AssetsTest {
     }
 
     @Test
+    fun selectedMonthComparisonUsesPreviousCalendarMonthAndTodayForCurrentMonth() {
+        val book = AssetBook(accounts, listOf(
+            snap("1", "bank", "2026-04-10", 500),
+            snap("2", "bank", "2026-05-10", 1000), snap("3", "card", "2026-05-12", 200),
+            snap("4", "bank", "2026-06-10", 1200), snap("5", "bank", "2026-06-20", 9999)
+        ))
+        val current = AssetRules.monthComparison(book, YearMonth.of(2026, 6), today)
+        assertEquals(20_000L, current.changeCents)
+        assertEquals(0.25, current.ratio!!, 1e-9)
+        val previous = AssetRules.monthComparison(book, YearMonth.of(2026, 5), today)
+        assertEquals(30_000L, previous.changeCents)
+        assertEquals(0.6, previous.ratio!!, 1e-9)
+        val noBaseline = AssetRules.monthComparison(book, YearMonth.of(2026, 4), today)
+        assertNull(noBaseline.changeCents)
+        assertNull(noBaseline.ratio)
+        val zeroBase = AssetRules.monthComparison(AssetBook(accounts, listOf(
+            snap("z1", "bank", "2026-05-01", 0), snap("z2", "bank", "2026-06-01", 500)
+        )), YearMonth.of(2026, 6), today)
+        assertEquals(50_000L, zeroBase.changeCents)
+        assertNull(zeroBase.ratio)
+        assertTrue(runCatching { AssetRules.monthComparison(book, YearMonth.of(2026, 7), today) }.isFailure)
+    }
+
+    @Test
     fun singleKnownMonthIsAvailableToRenderAsPoint() {
         val series = AssetRules.series(AssetBook(accounts, listOf(snap("1", "bank", "2026-06-02", 500))), today)
         assertEquals(1, series.count { it.known })

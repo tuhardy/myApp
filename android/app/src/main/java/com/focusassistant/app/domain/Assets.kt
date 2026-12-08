@@ -29,6 +29,8 @@ data class NetWorth(val assetsCents: Long, val debtsCents: Long, val known: Bool
 }
 /** monthChange 为空表示上月月末前还没有任何快照；monthRatio 另在上月净值为 0 时为空。 */
 data class AssetSummary(val assetsCents: Long, val debtsCents: Long, val netCents: Long, val monthChangeCents: Long?, val monthRatio: Double?)
+/** 选中月份的环比；任一端缺少可用净值时 changeCents 为空，上月净值为 0 时 ratio 为空。 */
+data class AssetMonthComparison(val changeCents: Long?, val ratio: Double?)
 data class NetWorthPoint(val month: YearMonth, val netCents: Long, val known: Boolean, val notes: List<AssetSnapshot>)
 data class WishProgress(
     val savedCents: Long, val ratio: Double, val remainingCents: Long, val reached: Boolean,
@@ -135,6 +137,16 @@ object AssetRules {
         val change = if (previous.known) current.netCents - previous.netCents else null
         val ratio = if (change != null && previous.netCents != 0L) change.toDouble() / kotlin.math.abs(previous.netCents) else null
         return AssetSummary(current.assetsCents, current.debtsCents, current.netCents, change, ratio)
+    }
+
+    /** 任意已发生月份的环比：本月取今天，过去月份取月末；没有两端基准时不推算。 */
+    fun monthComparison(book: AssetBook, month: YearMonth, today: LocalDate): AssetMonthComparison {
+        require(month <= YearMonth.from(today)) { "统计月份不能晚于本月。" }
+        val current = netWorth(book, if (month == YearMonth.from(today)) today else month.atEndOfMonth())
+        val previous = netWorth(book, month.minusMonths(1).atEndOfMonth())
+        val change = if (current.known && previous.known) current.netCents - previous.netCents else null
+        val ratio = if (change != null && previous.netCents != 0L) change.toDouble() / kotlin.math.abs(previous.netCents) else null
+        return AssetMonthComparison(change, ratio)
     }
 
     /** 指定年度按月取月末，本月取今天；未来月份保持未知，不补造余额。 */

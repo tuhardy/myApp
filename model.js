@@ -1301,6 +1301,27 @@
     return { assets: current.assets, debts: current.debts, net: current.net, monthChange, monthPct };
   }
 
+  /** 任意已发生月份的环比：本月取今天，过去月份取月末；没有两端基准时不推算。 */
+  function assetMonthComparison(accounts, snapshots, month, now = new Date()) {
+    const key = String(month);
+    if (!/^\d{4}-(?:0[1-9]|1[0-2])$/.test(key) || Number(key.slice(0, 4)) < 1) throw new Error("请选择有效的统计月份。");
+    const currentMonth = localDateKey(now).slice(0, 7);
+    if (key > currentMonth) throw new Error("统计月份不能晚于本月。");
+    const year = Number(key.slice(0, 4));
+    const monthIndex = Number(key.slice(5)) - 1;
+    const dateAt = (monthOffset, day) => {
+      const date = new Date(0);
+      date.setHours(0, 0, 0, 0);
+      date.setFullYear(year, monthIndex + monthOffset, day);
+      return date;
+    };
+    const current = netWorthAt(accounts, snapshots, key === currentMonth ? localDateKey(now) : localDateKey(dateAt(1, 0)));
+    const previous = netWorthAt(accounts, snapshots, localDateKey(dateAt(0, 0)));
+    const monthChange = current.known && previous.known ? roundMoney(current.net - previous.net) : null;
+    const monthPct = monthChange !== null && previous.net !== 0 ? monthChange / Math.abs(previous.net) : null;
+    return { monthChange, monthPct };
+  }
+
   /** 每月取月末净值（本月取今天），各账户沿用该时点前最近一次快照；附当月带备注的快照。 */
   function netWorthSeries(accounts, snapshots, months = ASSET_LIMITS.trendMonths, now = new Date()) {
     const todayKey = localDateKey(now);
@@ -2063,7 +2084,7 @@
     JOB_OUTCOMES, JOB_STAGES, jobStage, setJobOutcome, upsertJobFromRecord, jobReviewSummary,
     activePresetName, applyAutoApplyPreset, saveAutoApplyPreset, deleteAutoApplyPreset,
     ASSET_KINDS, ASSET_LIMITS, assetKind, validateAssetAccount, validateAssetSnapshot, validateWish,
-    latestSnapshot, latestBalance, assetSummary, netWorthSeries, netWorthYearSummary, assetBalanceAt, wishProgress, initialAssetAccounts, initialAssetSnapshots, initialWishes,
+    latestSnapshot, latestBalance, assetSummary, assetMonthComparison, netWorthSeries, netWorthYearSummary, assetBalanceAt, wishProgress, initialAssetAccounts, initialAssetSnapshots, initialWishes,
   });
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else root.FocusModel = api;
