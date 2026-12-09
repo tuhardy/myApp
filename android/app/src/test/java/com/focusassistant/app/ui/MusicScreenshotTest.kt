@@ -74,13 +74,14 @@ class MusicScreenshotTest {
     }
 
     private fun render(state: MusicUiState, withData: Boolean = true, messages: MutableList<String> = mutableListOf(),
-        onSavePlaylist: (MusicPlaylist) -> Unit = {}) {
+        onSavePlaylist: (MusicPlaylist) -> Unit = {}, onEdit: (MusicTrack) -> Unit = {},
+        onViewSource: (MusicTrack) -> Unit = {}, onDelete: (MusicTrack) -> Unit = {}) {
         compose.setContent {
             FocusTheme {
                 MusicScreen(if (withData) tracks else emptyList(), if (withData) listens else emptyList(),
                     if (withData) playlists else emptyList(), state, today, messages::add,
                     onPlay = { track -> state.selectedTrackId = track.id; state.playing = true },
-                    onToggle = { state.playing = !state.playing },
+                    onToggle = { state.playing = !state.playing }, onEdit = onEdit, onViewSource = onViewSource, onDelete = onDelete,
                     playlistActions = MusicPlaylistActions(play = { _, track -> state.selectedTrackId = track.id; state.playing = true },
                         save = onSavePlaylist))
             }
@@ -136,6 +137,34 @@ class MusicScreenshotTest {
         capture("music-songs")
         compose.onNodeWithText("推荐").performClick()
         compose.runOnIdle { assertEquals(MusicTab.RECOMMEND, state.tab) }
+    }
+
+    @Test fun songMenuExposesSourceAndLibraryManagement() {
+        val state = MusicUiState().apply { tab = MusicTab.SONGS }
+        var source: MusicTrack? = null
+        var deleted: MusicTrack? = null
+        render(state, onViewSource = { source = it }, onDelete = { deleted = it })
+        compose.onNodeWithContentDescription("测试歌曲0 的更多操作").performClick()
+        compose.onNodeWithText("添加到歌单").assertExists()
+        compose.onNodeWithText("编辑歌曲信息").assertExists()
+        compose.onNodeWithText("查看源文件夹").performClick()
+        compose.runOnIdle { assertEquals("track-0", source?.id) }
+        compose.onNodeWithContentDescription("测试歌曲0 的更多操作").performClick()
+        compose.onNodeWithText("从曲库删除").performClick()
+        compose.runOnIdle { assertEquals("track-0", deleted?.id) }
+    }
+
+    @Test fun deleteDialogDefaultsToKeepingSourceAndRequiresExplicitChoice() {
+        var confirmed: Boolean? = null
+        val track = tracks.first().copy(sourceCid = 42, sourcePathLabel = "内部存储/Music/专注助手/B站导入/c_42")
+        compose.setContent { FocusTheme { MusicDeleteDialog(track, false, {}, { confirmed = it }) } }
+        compose.onNodeWithText("不删除视频及其他 B 站缓存", substring = true).assertExists()
+        capture("music-delete-source", dialog = true)
+        compose.onNodeWithText("从曲库删除", substring = false).performClick()
+        compose.runOnIdle { assertEquals(false, confirmed) }
+        compose.onNodeWithText("同时删除音乐源文件").performClick()
+        compose.onNodeWithText("从曲库删除", substring = false).performClick()
+        compose.runOnIdle { assertEquals(true, confirmed) }
     }
 
     @Test fun songsTabDoesNotComposeOffscreenTracks() {

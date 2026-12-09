@@ -198,7 +198,7 @@ class FocusRepository(context: Context, scope: CoroutineScope) {
                     title.isEmpty() || title.length > Validation.MAX_TITLE -> failures += "${source.candidate.directoryName}：歌名须为 1–${Validation.MAX_TITLE} 个字符"
                     artist.length > Validation.MAX_TITLE -> failures += "${source.candidate.directoryName}：歌手不可超过 ${Validation.MAX_TITLE} 个字符"
                     else -> try {
-                        prepared += MusicFiles.import(appContext, source, id(), title, artist.ifBlank { "未知歌手" })
+                        prepared += MusicFiles.import(appContext, source, treeUri, id(), title, artist.ifBlank { "未知歌手" })
                     } catch (error: Exception) {
                         failures += "${source.candidate.directoryName}：${error.message ?: "导入失败"}"
                     }
@@ -236,6 +236,23 @@ class FocusRepository(context: Context, scope: CoroutineScope) {
             })
         }
         if (coverUri != null && existing.coverFile != coverFile) MusicFiles.deleteCover(appContext, existing.coverFile)
+    }
+
+    /** 旧歌曲完成唯一来源匹配后补写关联，不改变歌曲其他信息。 */
+    internal suspend fun linkMusicTrackSource(trackId: String, ref: MusicSourceRef) {
+        mutate { current ->
+            current.copy(musicTracks = current.musicTracks.map { if (it.id == trackId) MusicSources.attach(it, ref) else it })
+        }
+    }
+
+    /** 数据库先原子移除曲库、收听和歌单引用；私有文件清理失败可在下次启动继续。 */
+    suspend fun deleteMusicTrack(trackId: String): Boolean = withContext(Dispatchers.IO) {
+        ready.await()
+        mutate { current ->
+            val removed = MusicLibrary.remove(trackId, current.musicTracks, current.musicListens, current.musicPlaylists)
+            current.copy(musicTracks = removed.tracks, musicListens = removed.listens, musicPlaylists = removed.playlists)
+        }
+        MusicFiles.delete(appContext, trackId)
     }
 
     /** 新建与编辑共用唯一写入口，保存时重新校验名称、曲库成员和排序。 */

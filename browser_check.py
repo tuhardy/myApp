@@ -2,6 +2,7 @@ import csv
 import io
 import json
 import re
+import wave
 from datetime import datetime, timezone
 from pathlib import Path
 from tempfile import mkdtemp
@@ -1803,6 +1804,53 @@ def check_music_ui(browser, errors):
     print("PASS: music playlist detail/back, playback overview and previous-period comparison, accessible day/week/month/year trends, Top 10 pagination/collapse/reset, exact date pickers and empty states, 24-track library, tabs, playback state demo, search, keyboard navigation, mini player visibility.", flush=True)
 
 
+def check_music_management(browser, errors):
+    page = browser.new_page(viewport=DESKTOP_VIEWPORT, reduced_motion="reduce", timezone_id="Asia/Shanghai")
+    page.on("pageerror", lambda error: errors.append(str(error)))
+    root = Path(mkdtemp(prefix="focus-music-source-"))
+    media = root / "c_42" / "1"
+    media.mkdir(parents=True)
+    with wave.open(str(media / "audio.m4s"), "wb") as output:
+        output.setnchannels(1)
+        output.setsampwidth(2)
+        output.setframerate(8000)
+        output.writeframes(b"\0\0" * 8000)
+    (root / "c_42" / "entry.json").write_text(json.dumps({
+        "page_data": {"part": "删除测试", "cid": 42}, "owner_name": "测试歌手",
+        "total_time_milli": 1000, "is_completed": True,
+    }), encoding="utf-8")
+    page.goto(BASE_URL)
+    page.locator('.bottom-nav [data-page="music"]').click()
+    page.locator('[data-music-tab="songs"]').click()
+    sample = page.locator("#music-song-list .music-song-row-wrap").filter(has_text="如果可以")
+    sample.locator(".music-row-menu-toggle").click()
+    expect(sample.get_by_role("button", name="从曲库删除 如果可以", exact=True)).to_be_disabled()
+    sample.locator(".music-row-menu-toggle").click()
+
+    page.locator("#music-directory-input").set_input_files(str(root))
+    expect(page.get_by_role("dialog", name="导入 B 站音频")).to_be_visible()
+    page.get_by_role("button", name="导入 1 首", exact=True).click()
+    expect(page.locator("#modal")).not_to_be_visible()
+    row = page.locator("#music-song-list .music-song-row-wrap").filter(has_text="删除测试")
+    expect(row).to_have_count(1)
+    row.locator(".music-row-menu-toggle").click()
+    row.get_by_role("button", name="查看源文件夹 删除测试", exact=True).click()
+    expect(page.get_by_role("dialog", name="源文件夹")).to_contain_text("c_42/1")
+    page.get_by_role("button", name="关闭", exact=True).click()
+    row.locator(".music-row-menu-toggle").click()
+    row.get_by_role("button", name="从曲库删除 删除测试", exact=True).click()
+    expect(page.get_by_role("dialog", name="从曲库删除「删除测试」？")).to_contain_text("不修改本机源文件")
+    expect(page.locator("#modal input[type='checkbox']")).to_be_disabled()
+    page.get_by_role("button", name="从曲库删除", exact=True).click()
+    expect(page.locator("#music-song-list")).not_to_contain_text("删除测试")
+
+    page.locator("#music-directory-input").set_input_files(str(root))
+    expect(page.get_by_role("dialog", name="导入 B 站音频")).to_contain_text("删除测试")
+    page.get_by_role("button", name="取消", exact=True).click()
+    page.close()
+    print("PASS: music source path, imported-track deletion, sample protection, object cleanup and reimport after library-only deletion.", flush=True)
+
+
 def music_mouse_drag(page, row, distance=48):
     row.scroll_into_view_if_needed()
     box = row.bounding_box()
@@ -3099,6 +3147,7 @@ def run_checks():
         check_progress_workflow(browser, errors)
         check_progress_queue(browser, errors)
         check_music_ui(browser, errors)
+        check_music_management(browser, errors)
         check_music_reorder(browser, errors)
         check_profile_assets(browser, errors)
         check_alltime_statistics(browser, errors)

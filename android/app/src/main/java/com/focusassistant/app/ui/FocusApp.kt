@@ -44,6 +44,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.focusassistant.app.data.ExportCodec
 import com.focusassistant.app.data.FocusRepository
 import com.focusassistant.app.data.MusicCacheBinding
+import com.focusassistant.app.data.MusicSources
 import com.focusassistant.app.domain.*
 import com.focusassistant.app.platform.*
 import kotlinx.coroutines.CancellationException
@@ -447,6 +448,18 @@ fun FocusApp(repository: FocusRepository, ui: NativeUiModel = viewModel(), quick
         ui.music.selectedTrackId = track.id
         musicPlayer.play(tracks, track.id, replaceQueue = true)
     }
+    fun viewMusicSource(track: MusicTrack) {
+        ui.perform {
+            val ref = withContext(Dispatchers.IO) { MusicSources.resolve(appContext, track) }
+            if (ref == null) {
+                ui.open("music-source-info", track.id)
+                return@perform
+            }
+            if (MusicSources.stored(track) != ref || track.sourcePathLabel != ref.label) repository.linkMusicTrackSource(track.id, ref)
+            val opened = runCatching { context.startActivity(MusicSources.viewIntent(ref)) }.isSuccess
+            if (!opened) ui.open("music-source-info", track.id)
+        }
+    }
     val importLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) ui.perform {
             ui.pendingBackup = DocumentFiles.readBackup(appContext, uri)
@@ -651,7 +664,8 @@ fun FocusApp(repository: FocusRepository, ui: NativeUiModel = viewModel(), quick
                         onAdd = ::addMusic, onPlay = ::playMusic, onToggle = musicPlayer::toggle,
                         onOpenPlayer = { ui.music.playerOpen = true }, onPrevious = musicPlayer::previous, onNext = musicPlayer::next,
                         onSeek = musicPlayer::seekTo, onMode = { ui.open("music-mode") }, onQueue = { ui.open("music-queue") },
-                        onEdit = { ui.open("music-edit", ui.music.selectedTrackId.orEmpty()) },
+                        onEdit = { track -> ui.open("music-edit", track.id) },
+                        onViewSource = ::viewMusicSource, onDelete = { ui.open("music-delete", it.id) },
                         playlistActions = MusicPlaylistActions(
                             create = { ui.open("music-playlist-edit") },
                             edit = { ui.open("music-playlist-edit", it.id) },
@@ -759,6 +773,14 @@ fun FocusApp(repository: FocusRepository, ui: NativeUiModel = viewModel(), quick
                         ui.close()
                         ui.message("已解除共享目录绑定，现有曲库不受影响。")
                     }),
+                    onOpenSource = if (ui.pendingMusicLabel.isEmpty()) null else ({
+                        val bound = MusicCacheBinding.current(appContext)
+                        if (bound == null) ui.message("共享目录授权已失效，请重新选择目录。")
+                        else {
+                            val opened = runCatching { context.startActivity(MusicSources.viewRootIntent(bound)) }.isSuccess
+                            if (!opened) ui.message("当前文件管理器不支持直接打开，请手动查找：${bound.label}")
+                        }
+                    }),
                     onDismiss = { ui.close() }) { requests ->
                     ui.perform {
                         val result = repository.importBilibiliMusic(root, requests)
@@ -821,6 +843,38 @@ fun FocusApp(repository: FocusRepository, ui: NativeUiModel = viewModel(), quick
             "music-queue" -> MusicQueueDialog(state.musicTracks, ui.music.playback,
                 onDismiss = { ui.close() }, onMove = musicPlayer::moveUpcoming, onRemove = musicPlayer::remove,
                 onClear = musicPlayer::clearUpcoming, onPlay = musicPlayer::playQueueIndex)
+            "music-source-info" -> {
+                val path = state.musicTracks.find { it.id == ui.dialogId }?.sourcePathLabel.orEmpty()
+                MusicSourceInfoDialog(path, onCopy = {
+                    context.getSystemService(android.content.ClipboardManager::class.java)
+                        .setPrimaryClip(android.content.ClipData.newPlainText("音乐源文件夹", path))
+                    ui.message("源文件夹路径已复制")
+                }, onDismiss = { ui.close() })
+            }
+            "music-delete" -> {
+                val track = state.musicTracks.find { it.id == ui.dialogId }
+                if (track == null) InformationDialog("歌曲已不在曲库中", listOf("请返回歌曲页重新选择。"), { ui.close() })
+                else MusicDeleteDialog(track, ui.busy, { ui.close() }) { deleteSource ->
+                    ui.perform {
+                        var sourceWarning: String? = null
+                        if (deleteSource) {
+                            val ref = withContext(Dispatchers.IO) { MusicSources.resolve(appContext, track) }
+                                ?: error("未找到唯一的源目录，请通过右上角「＋」重新绑定包含该歌曲的目录后重试。")
+                            if (MusicSources.stored(track) != ref || track.sourcePathLabel != ref.label) repository.linkMusicTrackSource(track.id, ref)
+                            sourceWarning = withContext(Dispatchers.IO) { MusicSources.deleteAudioAndCover(appContext, ref) }
+                        }
+                        musicPlayer.removeTrack(track.id)
+                        val filesDeleted = repository.deleteMusicTrack(track.id)
+                        if (ui.music.selectedTrackId == track.id) ui.music.selectedTrackId = ui.music.playback.trackId?.takeIf { it != track.id }
+                        ui.music.playerOpen = false
+                        ui.close()
+                        var message = if (deleteSource) "已删除歌曲及音乐源文件" else "已从曲库删除；源文件保留，下次扫描可重新导入"
+                        if (sourceWarning != null) message += "；$sourceWarning"
+                        if (!filesDeleted) message += "；应用内残留文件将在下次启动时继续清理"
+                        ui.message(message)
+                    }
+                }
+            }
             "music-edit" -> {
                 val track = state.musicTracks.find { it.id == ui.dialogId }
                 if (track == null) InformationDialog("歌曲已不在曲库中", listOf("请返回歌曲页重新选择。"), { ui.close() })

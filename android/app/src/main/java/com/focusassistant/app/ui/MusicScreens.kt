@@ -16,9 +16,12 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.*
@@ -38,6 +41,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
@@ -167,13 +171,16 @@ internal fun MusicScreen(
     onSeek: (Long) -> Unit = {},
     onMode: () -> Unit = {},
     onQueue: () -> Unit = {},
-    onEdit: () -> Unit = {},
+    onEdit: (MusicTrack) -> Unit = {},
+    onViewSource: (MusicTrack) -> Unit = {},
+    onDelete: (MusicTrack) -> Unit = {},
     playlistActions: MusicPlaylistActions = MusicPlaylistActions()
 ) {
     val current = tracks.find { it.id == state.selectedTrackId }
     if (state.playerOpen && current != null) {
         BackHandler { state.playerOpen = false }
-        ImmersiveMusicPlayer(current, state, onBack = { state.playerOpen = false }, onEdit = onEdit,
+        ImmersiveMusicPlayer(current, state, onBack = { state.playerOpen = false }, onEdit = { onEdit(current) },
+            onViewSource = { onViewSource(current) }, onDelete = { onDelete(current) },
             onMode = onMode, onQueue = onQueue, onToggle = onToggle, onPrevious = onPrevious, onNext = onNext, onSeek = onSeek)
         return
     }
@@ -213,7 +220,12 @@ internal fun MusicScreen(
                                 if (tracks.isEmpty()) "选择右上角「＋」，从共享目录批量导入 B 站缓存音频。" else "换个歌名或歌手试试。")
                         } else itemsIndexed(filtered, key = { _, track -> track.id }, contentType = { _, _ -> "song" }) { index, track ->
                             SongRow(track, current?.id == track.id, showDivider = index < filtered.lastIndex,
-                                onMore = { playlistActions.addTrack(track) }, onClick = { onPlay(track) })
+                                menuActions = listOf(
+                                    MusicRowAction("添加到歌单") { playlistActions.addTrack(track) },
+                                    MusicRowAction("编辑歌曲信息") { onEdit(track) },
+                                    MusicRowAction("查看源文件夹") { onViewSource(track) },
+                                    MusicRowAction("从曲库删除") { onDelete(track) },
+                                ), onClick = { onPlay(track) })
                         }
                     }
                     MusicTab.HISTORY -> item(key = "history") {
@@ -270,7 +282,7 @@ internal fun MusicSourceDialog(onDismiss: () -> Unit, onBind: () -> Unit, onOnce
                 Text("手动复制，自动去重", fontSize = 19.sp, fontWeight = FontWeight.SemiBold)
                 Text("1. 用手机文件管理器把 B 站整个 download 文件夹复制到共享目录，例如：\n内部存储/Music/专注助手/B站导入\n\n2. 在这里选择该共享目录。也支持直接放多个 c_数字 文件夹，或 av号/c_数字 结构。",
                     color = MusicMuted, fontSize = 12.sp, lineHeight = 20.sp, modifier = Modifier.padding(top = 10.dp))
-                Text("选择“记住共享目录”后，下次点击「＋」会重新扫描并跳过已导入缓存；导入时还会按音频 SHA-256 去重。无需 Shizuku，不读取其他应用的 Android/data。",
+                Text("选择“记住共享目录”后，下次点击「＋」会重新扫描并跳过已导入缓存；导入时还会按音频 SHA-256 去重。系统允许时会记住读写授权，只有主动选择“同时删除音乐源文件”才会删除源目录中的 audio.m4s 和 cover.jpg，不修改视频。无需 Shizuku，不读取其他应用的 Android/data。",
                     color = MusicMuted, fontSize = 11.sp, lineHeight = 18.sp, modifier = Modifier.padding(top = 10.dp, bottom = 16.dp))
                 Button(onClick = onBind, Modifier.fillMaxWidth(), shape = RoundedCornerShape(9.dp),
                     colors = ButtonDefaults.buttonColors(containerColor = Ink, contentColor = Color.White)) {
@@ -282,6 +294,45 @@ internal fun MusicSourceDialog(onDismiss: () -> Unit, onBind: () -> Unit, onOnce
             }
         }
     }
+}
+
+@Composable
+internal fun MusicSourceInfoDialog(path: String, onCopy: () -> Unit, onDismiss: () -> Unit) {
+    AlertDialog(onDismissRequest = onDismiss, containerColor = Color.White,
+        title = { Text("源文件夹", fontSize = 22.sp, fontWeight = FontWeight.SemiBold) }, text = {
+            Column(Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text(if (path.isBlank()) "还没有关联到源目录。请通过右上角「＋」重新绑定包含该歌曲的共享目录后重试。" else path,
+                    color = if (path.isBlank()) MusicMuted else Ink, fontSize = 13.sp, lineHeight = 21.sp)
+                Text("如果文件管理器没有自动打开，请按此路径手动查找。源文件与已导入的应用内副本互不影响；在文件管理器中删除源文件不会删除曲库歌曲。",
+                    color = MusicMuted, fontSize = 11.sp, lineHeight = 18.sp)
+            }
+        }, confirmButton = { TextButton(onClick = onCopy, enabled = path.isNotBlank()) { Text("复制路径") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("关闭") } })
+}
+
+@Composable
+internal fun MusicDeleteDialog(track: MusicTrack, busy: Boolean, onDismiss: () -> Unit, onConfirm: (Boolean) -> Unit) {
+    var deleteSource by remember(track.id) { mutableStateOf(false) }
+    val canDeleteSource = track.sourceTreeUri.isNotBlank() || track.sourceCid > 0
+    AlertDialog(onDismissRequest = { if (!busy) onDismiss() }, containerColor = Color.White,
+        title = { Text("从曲库删除「${track.title}」？", fontSize = 20.sp, fontWeight = FontWeight.SemiBold) }, text = {
+            Column(Modifier.heightIn(max = 480.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text("将删除应用内保存的音频和封面，并清理相关歌单、播放队列和收听记录。此操作无法撤销。", fontSize = 12.sp, lineHeight = 20.sp)
+                if (track.sourcePathLabel.isNotBlank()) Text("源目录\n${track.sourcePathLabel}", color = MusicMuted, fontSize = 11.sp, lineHeight = 18.sp)
+                Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).toggleable(deleteSource, enabled = canDeleteSource && !busy,
+                    role = Role.Checkbox, onValueChange = { deleteSource = it }), verticalAlignment = Alignment.CenterVertically) {
+                    Checkbox(deleteSource, null, enabled = canDeleteSource && !busy)
+                    Text("同时删除音乐源文件", Modifier.weight(1f), fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
+                        color = if (canDeleteSource) Ink else MusicMuted)
+                }
+                Text(if (canDeleteSource) "仅删除源目录中的 audio.m4s 和 cover.jpg，不删除视频及其他 B 站缓存。不勾选时，下次扫描仍可重新导入。"
+                    else "这首歌曲没有可用的来源信息，只能删除应用内副本。", color = MusicMuted, fontSize = 11.sp, lineHeight = 18.sp)
+            }
+        }, confirmButton = {
+            TextButton(enabled = !busy, onClick = { onConfirm(deleteSource) }, colors = ButtonDefaults.textButtonColors(contentColor = AccentDark)) {
+                Text(if (busy) "正在删除…" else "从曲库删除")
+            }
+        }, dismissButton = { TextButton(enabled = !busy, onClick = onDismiss) { Text("取消") } })
 }
 
 private class MusicImportDraft(candidate: MusicImportCandidate) {
@@ -299,7 +350,7 @@ private class MusicImportDraft(candidate: MusicImportCandidate) {
 @Composable
 internal fun MusicImportDialog(candidates: List<MusicImportCandidate>, busy: Boolean,
     directoryLabel: String = "", skipped: Int = 0, onReselect: () -> Unit = {},
-    onUnbind: (() -> Unit)? = null, onDismiss: () -> Unit,
+    onUnbind: (() -> Unit)? = null, onOpenSource: (() -> Unit)? = null, onDismiss: () -> Unit,
     onConfirm: (List<MusicImportRequest>) -> Unit) {
     val drafts = remember(candidates) { candidates.map(::MusicImportDraft) }
     val selected = drafts.filter { it.selected && it.error.isEmpty() }
@@ -309,9 +360,12 @@ internal fun MusicImportDialog(candidates: List<MusicImportCandidate>, busy: Boo
                 Text("导入 B 站音频", fontSize = 19.sp, fontWeight = FontWeight.SemiBold)
                 Text("只复制 audio.m4s 和本地 cover.jpg；不会读取视频、弹幕或远程资源。",
                     color = MusicMuted, fontSize = 11.sp, lineHeight = 18.sp, modifier = Modifier.padding(top = 6.dp))
-                Row(Modifier.fillMaxWidth().padding(top = 5.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text(if (directoryLabel.isEmpty()) "本次选择的目录不会记住" else directoryLabel,
-                        Modifier.weight(1f), color = MusicMuted, fontSize = 10.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                Text(if (directoryLabel.isEmpty()) "本次选择的目录不会记住" else directoryLabel,
+                    Modifier.fillMaxWidth().padding(top = 5.dp), color = MusicMuted, fontSize = 10.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End, verticalAlignment = Alignment.CenterVertically) {
+                    if (onOpenSource != null) TextButton(onClick = onOpenSource, enabled = !busy, contentPadding = PaddingValues(horizontal = 7.dp)) {
+                        Text("打开源目录", fontSize = 11.sp)
+                    }
                     TextButton(onClick = onReselect, enabled = !busy, contentPadding = PaddingValues(horizontal = 7.dp)) {
                         Text(if (directoryLabel.isEmpty()) "重选" else "更换", fontSize = 11.sp)
                     }
@@ -794,7 +848,7 @@ private fun PlaylistCoverArt(playlist: MusicPlaylist, songs: List<MusicTrack>, m
 
 @Composable
 private fun SongRow(track: MusicTrack, selected: Boolean, rank: Int? = null, stats: Pair<Int, Long>? = null,
-    showDivider: Boolean = true, onMore: (() -> Unit)? = null, onClick: () -> Unit) {
+    showDivider: Boolean = true, menuActions: List<MusicRowAction>? = null, onClick: () -> Unit) {
     Column(Modifier.fillMaxWidth()) {
         Row(Modifier.fillMaxWidth().heightIn(min = if (rank == null) 56.dp else 62.dp)
             .background(if (selected) MusicCurrent else Color.Transparent)
@@ -816,9 +870,7 @@ private fun SongRow(track: MusicTrack, selected: Boolean, rank: Int? = null, sta
                 Text("${stats.first} 次", fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
                 Text(musicDurationText(stats.second), color = MusicMuted, fontSize = 9.sp, modifier = Modifier.padding(top = 2.dp))
             }
-            if (onMore != null) IconButton(onClick = onMore, Modifier.size(36.dp)) {
-                Icon(Icons.Outlined.MoreVert, "添加到歌单 ${track.title}", Modifier.size(18.dp), tint = MusicMuted)
-            }
+            if (menuActions != null) MusicRowMenu(track.title, menuActions)
         }
         if (showDivider) HorizontalDivider(color = MusicSongLine)
     }

@@ -1483,6 +1483,16 @@ button.diary-photo:hover { filter: brightness(.96); }
 .music-drop-before::before, .music-drop-after::after { content: ""; position: absolute; z-index: 35; right: 0; left: 0; height: 2px; border-radius: 1px; background: var(--accent); pointer-events: none; }
 .music-drop-before::before { top: -1px; }
 .music-drop-after::after { bottom: -1px; }
+.music-manage-actions { display: grid; gap: 8px; }
+.music-manage-actions .modal-copy { margin: 0 0 6px; color: var(--ink); font-weight: 600; overflow-wrap: anywhere; }
+.music-manage-actions button { width: 100%; min-height: 44px; }
+.music-source-info { min-width: 0; }
+.music-source-info .modal-copy, .music-source-path { overflow-wrap: anywhere; user-select: text; }
+.music-delete-form { min-width: 0; }
+.music-source-path { color: var(--muted); font-size: 11px; line-height: 1.6; }
+.music-delete-source-option { display: flex; align-items: center; gap: 9px; min-height: 48px; color: var(--muted); font-size: 12px; }
+.music-delete-source-option input { flex: 0 0 20px; width: 20px; height: 20px; margin: 0; accent-color: var(--accent); }
+.music-delete-form .modal-actions { margin-top: 14px; }
 .music-edit-form { display: grid; gap: 12px; }
 .music-edit-form input { width: 100%; min-height: 44px; padding: 0 12px; border: 1px solid var(--line); border-radius: 9px; background: var(--white); color: var(--ink); }
 .music-edit-form small { color: #686e72; }

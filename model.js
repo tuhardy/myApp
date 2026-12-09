@@ -1835,6 +1835,10 @@
     return Number.isInteger(index) && index >= 0 && index < ids.length ? ids.filter((_, current) => current !== index) : [...ids];
   }
 
+  function musicQueueRemoveTrack(ids, trackId) {
+    return ids.filter(id => id !== trackId);
+  }
+
   function musicQueueClearUpcoming(ids, currentId) {
     return currentId && ids.includes(currentId) ? [currentId] : [];
   }
@@ -1844,6 +1848,17 @@
     const index = ids.indexOf(currentId);
     if (index < 0) return ids[0];
     return index + 1 < ids.length ? ids[index + 1] : wrap ? ids[0] : null;
+  }
+
+  /** 从曲库删除歌曲时，同步清理收听记录与歌单引用；源文件由平台层单独处理。 */
+  function musicLibraryRemove(trackId, tracks, listens, playlists) {
+    const id = String(trackId);
+    if (!tracks.some(track => track.id === id)) throw new Error("歌曲已不在曲库中。");
+    return {
+      tracks: tracks.filter(track => track.id !== id),
+      listens: listens.filter(item => item.trackId !== id),
+      playlists: playlists.map(playlist => ({ ...playlist, trackIds: playlist.trackIds.filter(value => value !== id) })),
+    };
   }
 
   const MUSIC_PLAYLIST_NAME_MAX = 30;
@@ -2072,7 +2087,7 @@
     localDateKey, periodRange, initialFocusRecords, selectFocusRecords, focusSummary, focusTrend, focusHourDistribution, focusBreakdown, monthActivity, exportFocusCsv,
     validateProgress, initialProgressEntries, latestProjectProgress, allTimeFocusSummary,
     allTimeRecords, allTimeRange, focusMonthlyTrend, shiftPeriodAnchor, comparePeriods,
-    MUSIC_TRACKS, MUSIC_PLAY_MODES, MUSIC_PLAYLIST_NAME_MAX, initialMusicPlaylists, validateMusicPlaylist, musicQueueMove, musicQueueSections, musicQueueMoveUpcoming, musicQueueRemove, musicQueueClearUpcoming, musicQueueNextId, musicListenSeconds, musicListenRecordable,
+    MUSIC_TRACKS, MUSIC_PLAY_MODES, MUSIC_PLAYLIST_NAME_MAX, initialMusicPlaylists, validateMusicPlaylist, musicLibraryRemove, musicQueueMove, musicQueueSections, musicQueueMoveUpcoming, musicQueueRemove, musicQueueRemoveTrack, musicQueueClearUpcoming, musicQueueNextId, musicListenSeconds, musicListenRecordable,
     parseBilibiliMusicEntry, bilibiliMusicCandidateTitle, BILIBILI_MUSIC_CACHE_DEPTH, bilibiliMusicCacheCid, importedBilibiliMusicCids, bilibiliMusicSourceCid, bilibiliMusicCacheRoots,
     initialMusicListens, musicSuggestion, musicListeningSummary, musicListeningTrend, compareMusicListening,
     completeTask, setTaskStep, reopenTask, groupCompletedTasks, completedTaskDate, selectCompletedTasks,

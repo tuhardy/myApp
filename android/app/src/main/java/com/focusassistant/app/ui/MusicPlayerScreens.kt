@@ -49,6 +49,7 @@ private val PlayerAmbientBase = Color(0xFFEEF1F0)
 @Composable
 internal fun ImmersiveMusicPlayer(
     track: MusicTrack, state: MusicUiState, onBack: () -> Unit, onEdit: () -> Unit,
+    onViewSource: () -> Unit, onDelete: () -> Unit,
     onMode: () -> Unit, onQueue: () -> Unit, onToggle: () -> Unit,
     onPrevious: () -> Unit, onNext: () -> Unit, onSeek: (Long) -> Unit
 ) {
@@ -62,7 +63,11 @@ internal fun ImmersiveMusicPlayer(
             Row(Modifier.fillMaxWidth().padding(start = 14.dp, end = 14.dp, top = 10.dp), verticalAlignment = Alignment.CenterVertically) {
                 IconButton(onClick = onBack, Modifier.size(44.dp)) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, "返回声音馆") }
                 Text("正在播放", Modifier.weight(1f), fontSize = 13.sp, color = MusicMuted, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
-                TextButton(onClick = onEdit, Modifier.sizeIn(minWidth = 44.dp, minHeight = 44.dp)) { Text("编辑", fontSize = 13.sp) }
+                MusicRowMenu(track.title, listOf(
+                    MusicRowAction("编辑歌曲信息", action = onEdit),
+                    MusicRowAction("查看源文件夹", action = onViewSource),
+                    MusicRowAction("从曲库删除", action = onDelete),
+                ))
             }
             if (scrollFallback) PlayerCover(track, coverBitmap, reduceMotion, Modifier.fillMaxWidth().height(scrollCoverHeight).padding(start = 24.dp, end = 24.dp, top = 8.dp, bottom = 20.dp))
             else PlayerCover(track, coverBitmap, reduceMotion, Modifier.fillMaxWidth().weight(1f).padding(start = 24.dp, end = 24.dp, top = 8.dp, bottom = 20.dp))

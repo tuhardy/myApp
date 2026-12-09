@@ -18,7 +18,8 @@ internal data class BilibiliMusicSource(
     val candidate: MusicImportCandidate,
     val audioUri: Uri,
     val coverUri: Uri?,
-    val metadata: BilibiliMusicEntry
+    val metadata: BilibiliMusicEntry,
+    val rootUri: Uri
 )
 
 internal data class BilibiliMusicScan(val sources: List<BilibiliMusicSource>, val skipped: Int)
@@ -31,12 +32,16 @@ internal object MusicCacheBinding {
     private const val TREE = "tree"
 
     fun bind(context: Context, uri: Uri): BoundMusicDirectory {
-        context.contentResolver.takePersistableUriPermission(uri, android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        val resolver = context.contentResolver
+        val readWrite = android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION or android.content.Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+        // 系统提供写授权时一并记住，供用户明确选择“同时删除音乐源文件”时使用；不支持写授权仍允许只读导入。
+        runCatching { resolver.takePersistableUriPermission(uri, readWrite) }
+            .recoverCatching { resolver.takePersistableUriPermission(uri, android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION) }
+            .getOrThrow()
         val preferences = context.getSharedPreferences(PREFERENCES, Context.MODE_PRIVATE)
         preferences.getString(TREE, null)?.takeIf { it != uri.toString() }?.let { previous ->
-            runCatching {
-                context.contentResolver.releasePersistableUriPermission(Uri.parse(previous), android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
-            }
+            runCatching { resolver.releasePersistableUriPermission(Uri.parse(previous), readWrite) }
+                .recoverCatching { resolver.releasePersistableUriPermission(Uri.parse(previous), android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION) }
         }
         preferences.edit().putString(TREE, uri.toString()).apply()
         return BoundMusicDirectory(uri, BilibiliMusicImport.treeLabel(DocumentsContract.getTreeDocumentId(uri)))
@@ -59,9 +64,9 @@ internal object MusicCacheBinding {
     fun clear(context: Context) {
         val preferences = context.getSharedPreferences(PREFERENCES, Context.MODE_PRIVATE)
         preferences.getString(TREE, null)?.let { value ->
-            runCatching {
-                context.contentResolver.releasePersistableUriPermission(Uri.parse(value), android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
-            }
+            val flags = android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION or android.content.Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+            runCatching { context.contentResolver.releasePersistableUriPermission(Uri.parse(value), flags) }
+                .recoverCatching { context.contentResolver.releasePersistableUriPermission(Uri.parse(value), android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION) }
         }
         preferences.edit().remove(TREE).apply()
     }
@@ -122,7 +127,7 @@ internal object MusicImportScanner {
                     MusicImportCandidate(directory.id, directory.name,
                         BilibiliMusicImport.candidateTitle(metadata, directory.name, mediaDirectories.size), metadata.artist,
                         duration, audio.size, cover != null, error),
-                    audio.uri, cover?.uri, metadata
+                    audio.uri, cover?.uri, metadata, root.document.uri
                 )
             }
         }
@@ -243,7 +248,7 @@ internal object MusicFiles {
         if (relativePath.isNotBlank()) File(root(context), relativePath).delete()
     }
 
-    fun import(context: Context, source: BilibiliMusicSource, id: String, title: String, artist: String): MusicTrack {
+    fun import(context: Context, source: BilibiliMusicSource, treeUri: Uri, id: String, title: String, artist: String): MusicTrack {
         val staging = File(root(context), ".$id.part")
         val target = trackDirectory(context, id)
         if (staging.exists() || target.exists()) throw IOException("歌曲保存位置冲突")
@@ -276,10 +281,11 @@ internal object MusicFiles {
                 }.onFailure { coverFile.delete() }
             }
             if (!staging.renameTo(target)) throw IOException("音频保存失败")
-            return MusicTrack(id, title, artist, source.candidate.durationSeconds,
+            val track = MusicTrack(id, title, artist, source.candidate.durationSeconds,
                 "$id/audio.m4s", if (File(target, "cover.jpg").isFile) "$id/cover.jpg" else "",
                 digest.digest().joinToString("") { "%02x".format(it.toInt() and 255) }, bytes,
-                System.currentTimeMillis(), source.metadata.bvid, source.metadata.cid)
+                System.currentTimeMillis(), source.metadata.bvid, BilibiliMusicImport.sourceCid(source.metadata, source.candidate.directoryName))
+            return MusicSources.attach(track, MusicSources.fromSource(treeUri, source))
         } catch (error: Exception) {
             staging.deleteRecursively()
             target.deleteRecursively()
@@ -287,7 +293,7 @@ internal object MusicFiles {
         }
     }
 
-    fun delete(context: Context, id: String) { trackDirectory(context, id).deleteRecursively() }
+    fun delete(context: Context, id: String): Boolean = trackDirectory(context, id).deleteRecursively()
     fun cleanOrphans(context: Context, referencedIds: Set<String>) {
         root(context).listFiles()?.forEach { file -> if (file.name !in referencedIds) file.deleteRecursively() }
     }

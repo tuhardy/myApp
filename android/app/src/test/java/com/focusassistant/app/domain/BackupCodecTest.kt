@@ -90,9 +90,17 @@ class BackupCodecTest {
         rejected(JSONObject(root.toString()).also { it.getJSONArray("habits").getJSONObject(0).put("weekdays", org.json.JSONArray().put(1.5)) })
     }
 
-    @Test fun musicPlaylistJsonPreservesOrderAndBackupDoesNotContainLocalPlaylists() {
+    @Test fun musicJsonPreservesSourceLinksAndBackupDoesNotContainLocalPlaylists() {
         val playlist = MusicPlaylist("playlist", "通勤", listOf("b", "a"))
         assertEquals(playlist, JsonCodec.readMusicPlaylist(JSONObject(JsonCodec.musicPlaylist(playlist).toString())))
+        val track = MusicTrack("track", "歌名", "歌手", 200, sourceCid = 42,
+            sourceTreeUri = "content://tree/root", sourceDirectoryId = "primary:Music/c_42/1", sourceAudioId = "primary:Music/c_42/1/audio.m4s",
+            sourceCoverId = "primary:Music/c_42/cover.jpg", sourcePathLabel = "内部存储/Music/c_42/1")
+        assertEquals(track, JsonCodec.readMusicTrack(JSONObject(JsonCodec.musicTrack(track).toString())))
+        val legacy = JsonCodec.musicTrack(track).apply {
+            listOf("sourceTreeUri", "sourceDirectoryId", "sourceAudioId", "sourceCoverId", "sourcePathLabel").forEach(::remove)
+        }
+        assertEquals(MusicTrack("track", "歌名", "歌手", 200, sourceCid = 42), JsonCodec.readMusicTrack(legacy))
         assertFalse(BackupCodec.encode(state().copy(musicPlaylists = listOf(playlist))).contains("musicPlaylists"))
     }
 

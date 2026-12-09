@@ -27,6 +27,18 @@ class MusicTest {
         assertTrue(runCatching { MusicPlaylists.validate(MusicPlaylist("two", "新歌单", listOf("missing")), existing, setOf("a")) }.isFailure)
     }
 
+    @Test fun libraryRemovalCleansListensPlaylistsAndQueueWithoutTouchingSource() {
+        val playlists = listOf(MusicPlaylist("p", "通勤", listOf("sunny", "if", "sunny")))
+        val listens = listOf(listen("1", "sunny", "2026-10-30T08:00:00Z"), listen("2", "if", "2026-10-30T09:00:00Z"))
+        val removed = MusicLibrary.remove("sunny", tracks, listens, playlists)
+        assertEquals(listOf("if", "lucky"), removed.tracks.map { it.id })
+        assertEquals(listOf("if"), removed.listens.map { it.trackId })
+        assertEquals(listOf("if"), removed.playlists.single().trackIds)
+        assertEquals(listOf("if", "lucky"), MusicQueue.removeTrack(listOf("sunny", "if", "sunny", "lucky"), "sunny"))
+        assertTrue(runCatching { MusicLibrary.remove("missing", tracks, listens, playlists) }.isFailure)
+        assertEquals(3, playlists.single().trackIds.size)
+    }
+
     @Test fun summaryFiltersPeriodsAndRanksByPlaysThenSecondsThenTitle() {
         val records = listOf(
             listen("1", "sunny", "2026-10-30T08:00:00Z"),

@@ -247,6 +247,14 @@ internal class MusicPlaybackClient(
         emit()
     }
 
+    fun removeTrack(trackId: String) {
+        val current = controller ?: return
+        for (index in current.mediaItemCount - 1 downTo 0) {
+            if (current.getMediaItemAt(index).mediaId == trackId) current.removeMediaItem(index)
+        }
+        emit()
+    }
+
     fun clearUpcoming() {
         val current = controller ?: return
         val selected = current.currentMediaItemIndex

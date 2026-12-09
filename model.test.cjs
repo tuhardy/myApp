@@ -1567,6 +1567,20 @@ test("歌单名称与曲目规则和 Android 同口径", () => {
   assert.ok(samples.every(item => item.sample && item.trackIds.length === 4));
 });
 
+test("删除曲库歌曲会清理收听、歌单和队列引用，但不触碰源文件", () => {
+  const { musicLibraryRemove, musicQueueRemoveTrack } = require("./model.js");
+  const tracks = [{ id: "a" }, { id: "b" }];
+  const listens = [{ id: "l1", trackId: "a" }, { id: "l2", trackId: "b" }];
+  const playlists = [{ id: "p", name: "通勤", trackIds: ["a", "b", "a"] }];
+  assert.deepEqual(musicLibraryRemove("a", tracks, listens, playlists), {
+    tracks: [{ id: "b" }], listens: [{ id: "l2", trackId: "b" }],
+    playlists: [{ id: "p", name: "通勤", trackIds: ["b"] }],
+  });
+  assert.deepEqual(musicQueueRemoveTrack(["a", "b", "a"], "a"), ["b"]);
+  assert.throws(() => musicLibraryRemove("missing", tracks, listens, playlists), /不在曲库/);
+  assert.equal(playlists[0].trackIds.length, 3);
+});
+
 test("音乐队列编辑保留当前曲，收听记录只累计真实播放时间", () => {
   const { MUSIC_PLAY_MODES, musicQueueMove, musicQueueSections, musicQueueMoveUpcoming, musicQueueRemove, musicQueueClearUpcoming, musicQueueNextId, musicListenSeconds, musicListenRecordable, musicListeningSummary } = require("./model.js");
   assert.deepEqual(MUSIC_PLAY_MODES.map(mode => mode.id), ["sequential", "repeat-all", "repeat-one", "shuffle"]);

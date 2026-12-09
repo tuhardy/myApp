@@ -146,9 +146,13 @@ internal object JsonCodec {
         .put("durationSeconds", value.durationSeconds).put("audioFile", value.audioFile).put("coverFile", value.coverFile)
         .put("contentHash", value.contentHash).put("fileBytes", value.fileBytes).put("importedAt", value.importedAt)
         .put("sourceBvid", value.sourceBvid).put("sourceCid", value.sourceCid)
+        .put("sourceTreeUri", value.sourceTreeUri).put("sourceDirectoryId", value.sourceDirectoryId)
+        .put("sourceAudioId", value.sourceAudioId).put("sourceCoverId", value.sourceCoverId).put("sourcePathLabel", value.sourcePathLabel)
     fun readMusicTrack(value: JSONObject) = MusicTrack(value.string("id"), value.string("title"), value.string("artist"), value.long("durationSeconds"),
         value.string("audioFile"), value.string("coverFile"), value.string("contentHash"), value.long("fileBytes"),
-        value.long("importedAt"), value.string("sourceBvid"), value.long("sourceCid"))
+        value.long("importedAt"), value.string("sourceBvid"), value.long("sourceCid"),
+        value.optionalString("sourceTreeUri"), value.optionalString("sourceDirectoryId"), value.optionalString("sourceAudioId"),
+        value.optionalString("sourceCoverId"), value.optionalString("sourcePathLabel"))
     fun musicListen(value: MusicListen): JSONObject = JSONObject().put("id", value.id).put("trackId", value.trackId)
         .put("playedAt", value.playedAt).put("seconds", value.seconds ?: 0)
     fun readMusicListen(value: JSONObject) = MusicListen(value.string("id"), value.string("trackId"), value.long("playedAt"), value.long("seconds"))

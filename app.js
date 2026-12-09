@@ -5,7 +5,7 @@
     localDateKey, periodRange, initialFocusRecords, selectFocusRecords, focusSummary, focusTrend, focusBreakdown, monthActivity, exportFocusCsv,
     initialFocusItems, validateFocusItem, focusHourDistribution, initialProgressEntries, validateProgress,
     latestProjectProgress, allTimeFocusSummary, allTimeRecords, allTimeRange, focusMonthlyTrend, shiftPeriodAnchor, comparePeriods,
-    MUSIC_TRACKS, MUSIC_PLAY_MODES, initialMusicPlaylists, validateMusicPlaylist, musicQueueMove, musicQueueSections, musicQueueMoveUpcoming, musicQueueRemove, musicQueueClearUpcoming, musicQueueNextId, musicListenSeconds, musicListenRecordable,
+    MUSIC_TRACKS, MUSIC_PLAY_MODES, initialMusicPlaylists, validateMusicPlaylist, musicLibraryRemove, musicQueueMove, musicQueueSections, musicQueueMoveUpcoming, musicQueueRemove, musicQueueRemoveTrack, musicQueueClearUpcoming, musicQueueNextId, musicListenSeconds, musicListenRecordable,
     parseBilibiliMusicEntry, bilibiliMusicCandidateTitle, BILIBILI_MUSIC_CACHE_DEPTH, bilibiliMusicCacheCid, importedBilibiliMusicCids, bilibiliMusicSourceCid, bilibiliMusicCacheRoots,
     initialMusicListens, musicSuggestion, musicListeningSummary, musicListeningTrend, compareMusicListening } = FocusModel;
   const UI = Object.freeze({ tickMs: 250, toastMs: 3400, ringRadius: 118, tickRadius: 134, initialGoalMinutes: 240, gaugeTicks: 20, goalTicks: 40, minutesPerHour: 60, finishRevealMs: 900,
@@ -198,7 +198,7 @@
     return cover;
   }
 
-  function buildMusicSongRow(track, subtitle = track.artist, onMore = null, onPlay = null) {
+  function buildMusicSongRow(track, subtitle = track.artist, actions = null, onPlay = null) {
     const button = element("button", "music-song-row");
     button.type = "button";
     button.dataset.musicTrack = track.title;
@@ -209,13 +209,9 @@
     copy.append(element("strong", "", track.title), element("small", "", subtitle));
     button.append(buildMusicTrackCover(track), copy, element("span", "music-song-duration", track.duration));
     button.addEventListener("click", () => onPlay ? onPlay() : selectMusicTrack(button));
-    if (!onMore) return button;
+    if (!actions) return button;
     const wrap = element("div", "music-song-row-wrap");
-    const more = element("button", "music-song-more", "＋");
-    more.type = "button";
-    more.setAttribute("aria-label", `添加 ${track.title} 到歌单`);
-    more.addEventListener("click", onMore);
-    wrap.append(button, more);
+    wrap.append(button, buildMusicRowMenu(track, actions));
     return wrap;
   }
 
@@ -233,7 +229,11 @@
       button.type = "button";
       button.disabled = Boolean(item.disabled);
       button.setAttribute("aria-label", `${item.label} ${track.title}`);
-      button.addEventListener("click", () => item.action());
+      button.addEventListener("click", () => {
+        menu.hidden = true;
+        toggle.setAttribute("aria-expanded", "false");
+        item.action();
+      });
       menu.append(button);
     });
     toggle.addEventListener("click", event => {
@@ -1451,7 +1451,7 @@
   function musicLibraryTracks() { return [...state.musicImportedTracks, ...MUSIC_TRACKS]; }
 
   function renderMusicLibrary() {
-    $("music-song-list").replaceChildren(...musicLibraryTracks().map(track => buildMusicSongRow(track, track.artist, () => showMusicPlaylistPicker(track.id))));
+    $("music-song-list").replaceChildren(...musicLibraryTracks().map(track => buildMusicSongRow(track, track.artist, musicTrackActions(track))));
     filterMusicSongs();
   }
 
@@ -1657,8 +1657,94 @@
     else renderMusic();
   }
 
-  function showMusicEditDialog() {
-    const track = currentMusicTrack();
+  function musicTrackActions(track) {
+    const imported = Boolean(track.sourceFile);
+    return [
+      { label: "添加到歌单", action: () => showMusicPlaylistPicker(track.id) },
+      { label: "编辑歌曲信息", disabled: !imported, action: () => showMusicEditDialog(track) },
+      { label: "查看源文件夹", disabled: !imported, action: () => showMusicSourceInfo(track) },
+      { label: "从曲库删除", disabled: !imported, action: () => showMusicDeleteDialog(track) },
+    ];
+  }
+
+  function showMusicTrackActions(track) {
+    const content = element("div", "music-manage-actions");
+    content.append(element("p", "modal-copy", track.title));
+    musicTrackActions(track).forEach(item => {
+      const button = element("button", `secondary-button${item.label === "从曲库删除" ? " danger-button" : ""}`, item.label);
+      button.type = "button";
+      button.disabled = Boolean(item.disabled);
+      button.addEventListener("click", item.action);
+      content.append(button);
+    });
+    showModal("歌曲管理", content);
+  }
+
+  function showMusicSourceInfo(track) {
+    if (!track.sourceFile) return;
+    const content = element("div", "music-source-info");
+    content.append(element("p", "modal-copy", track.sourcePath || "本次导入没有记录可显示的相对目录。"),
+      element("p", "modal-copy", "浏览器原型不能打开系统文件管理器，也不能删除源文件。可在系统文件管理器中按此相对路径查找；源文件与本次导入的内存副本互不影响。"));
+    const copy = element("button", "secondary-button", "复制路径");
+    copy.disabled = !track.sourcePath;
+    copy.addEventListener("click", async () => {
+      try {
+        await navigator.clipboard.writeText(track.sourcePath);
+        toast("源文件夹相对路径已复制");
+      } catch { toast("浏览器未允许复制，请手动选择路径文本。"); }
+    });
+    const close = element("button", "primary-button", "关闭");
+    close.addEventListener("click", closeModal);
+    const actions = element("div", "modal-actions");
+    actions.append(copy, close);
+    content.append(actions);
+    showModal("源文件夹", content);
+  }
+
+  function deleteMusicTrack(track) {
+    const wasCurrent = state.musicTrack?.id === track.id || musicAudioTrackId === track.id;
+    if (wasCurrent) stopMusicAudio();
+    const remainingQueue = musicQueueRemoveTrack(state.musicQueueIds, track.id);
+    const removed = musicLibraryRemove(track.id, state.musicImportedTracks, state.musicListens, state.musicPlaylists);
+    state.musicImportedTracks = removed.tracks;
+    state.musicListens = removed.listens;
+    state.musicPlaylists = removed.playlists;
+    state.musicQueueIds = remainingQueue.filter(id => musicLibraryTracks().some(item => item.id === id));
+    if (track.coverUrl) URL.revokeObjectURL(track.coverUrl);
+    if (wasCurrent) {
+      const next = state.musicQueueIds.map(id => musicLibraryTracks().find(item => item.id === id)).find(Boolean) || musicLibraryTracks()[0] || null;
+      state.musicTrack = next ? { id: next.id, title: next.title, artist: next.artist, duration: next.duration } : null;
+      state.musicPlaying = false;
+      state.musicPlayerOpen = false;
+    }
+    closeModal();
+    renderMusicLibrary();
+    renderMusic();
+    toast("已从本次内存曲库删除；本机源文件未改变，下次扫描仍可重新导入。");
+  }
+
+  function showMusicDeleteDialog(track) {
+    if (!track.sourceFile) return;
+    const content = element("div", "music-delete-form");
+    content.append(element("p", "modal-copy", "将删除本次导入的音频、封面、相关歌单、播放队列和收听记录。此操作无法撤销。"));
+    if (track.sourcePath) content.append(element("p", "music-source-path", `源目录：${track.sourcePath}`));
+    const sourceOption = element("label", "music-delete-source-option");
+    const checkbox = document.createElement("input");
+    checkbox.type = "checkbox";
+    checkbox.disabled = true;
+    sourceOption.append(checkbox, element("span", "", "同时删除音乐源文件（浏览器原型不可用）"));
+    content.append(sourceOption, element("p", "modal-copy", "本次只清理内存曲库，不修改本机源文件。Android 可在目录授权后选择同时删除 audio.m4s 和 cover.jpg。"));
+    const cancel = element("button", "secondary-button", "取消");
+    cancel.addEventListener("click", closeModal);
+    const confirm = element("button", "secondary-button danger-button", "从曲库删除");
+    confirm.addEventListener("click", () => deleteMusicTrack(track));
+    const actions = element("div", "modal-actions");
+    actions.append(cancel, confirm);
+    content.append(actions);
+    showModal(`从曲库删除「${track.title}」？`, content);
+  }
+
+  function showMusicEditDialog(track = currentMusicTrack()) {
     if (!track.sourceFile) { toast("示例歌曲不可编辑，请先导入本机音频。"); return; }
     const content = element("div", "music-edit-form");
     const title = element("input");
@@ -1687,7 +1773,7 @@
         ? { ...item, title: title.value.trim(), artist: artist.value.trim() || "未知歌手", coverUrl: newCover } : item);
       if (musicCoverDraft?.previewUrl && oldCover && oldCover !== newCover) URL.revokeObjectURL(oldCover);
       musicCoverDraft = null;
-      state.musicTrack = { ...state.musicTrack, title: title.value.trim(), artist: artist.value.trim() || "未知歌手" };
+      if (state.musicTrack?.id === track.id) state.musicTrack = { ...state.musicTrack, title: title.value.trim(), artist: artist.value.trim() || "未知歌手" };
       closeModal();
       renderMusicLibrary();
       renderMusic();
@@ -1956,7 +2042,7 @@
         state.musicImportedTracks.push({ id, title, artist, seconds: candidate.durationSeconds,
           duration: musicClockText(candidate.durationSeconds), tone: `tone-${["one", "two", "three", "four", "five", "six"][result.imported % 6]}`,
           art: "cover-wave", coverUrl: candidate.coverFile ? URL.createObjectURL(candidate.coverFile) : "", contentHash,
-          sourceFile: candidate.audioFile, sourceCid: candidate.sourceCid, sourceBvid: candidate.sourceBvid });
+          sourceFile: candidate.audioFile, sourceCid: candidate.sourceCid, sourceBvid: candidate.sourceBvid, sourcePath: candidate.sourceId });
         result.imported += 1;
       } catch (error) {
         result.failures.push(`${candidate.directoryName}：${error.message || "导入失败"}`);
@@ -6767,7 +6853,7 @@
     state.musicQueuePlayedOpen = false;
     showMusicQueueDialog();
   });
-  $("music-edit").addEventListener("click", showMusicEditDialog);
+  $("music-edit").addEventListener("click", () => showMusicTrackActions(currentMusicTrack()));
   function bindMusicProgressControl(rangeId, positionId) {
     $(rangeId).addEventListener("input", event => {
       musicProgressDragging = true;

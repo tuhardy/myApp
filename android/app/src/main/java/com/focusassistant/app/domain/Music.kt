@@ -10,7 +10,9 @@ import org.json.JSONObject
 data class MusicTrack(
     val id: String, val title: String, val artist: String, val durationSeconds: Long,
     val audioFile: String = "", val coverFile: String = "", val contentHash: String = "",
-    val fileBytes: Long = 0, val importedAt: Long = 0, val sourceBvid: String = "", val sourceCid: Long = 0
+    val fileBytes: Long = 0, val importedAt: Long = 0, val sourceBvid: String = "", val sourceCid: Long = 0,
+    val sourceTreeUri: String = "", val sourceDirectoryId: String = "", val sourceAudioId: String = "",
+    val sourceCoverId: String = "", val sourcePathLabel: String = ""
 )
 data class MusicListen(val id: String, val trackId: String, val playedAt: Long, val seconds: Long? = null)
 data class MusicPlaylist(val id: String, val name: String, val trackIds: List<String>)
@@ -71,6 +73,8 @@ object MusicQueue {
     fun remove(ids: List<String>, index: Int): List<String> =
         if (index !in ids.indices) ids else ids.filterIndexed { current, _ -> current != index }
 
+    fun removeTrack(ids: List<String>, trackId: String): List<String> = ids.filterNot { it == trackId }
+
     /** 清空待播始终保留当前曲；没有当前曲时才清空整个队列。 */
     fun clearUpcoming(ids: List<String>, currentId: String?): List<String> =
         if (currentId != null && currentId in ids) listOf(currentId) else emptyList()
@@ -90,6 +94,19 @@ object MusicListenSession {
         return (accumulatedMs.coerceAtLeast(0) + active) / 1000
     }
     fun recordable(seconds: Long): Boolean = seconds >= MIN_SECONDS
+}
+
+data class MusicLibraryContents(
+    val tracks: List<MusicTrack>, val listens: List<MusicListen>, val playlists: List<MusicPlaylist>
+)
+
+object MusicLibrary {
+    /** 从曲库删除时同步清理收听记录与歌单引用；源文件由平台层单独处理。 */
+    fun remove(trackId: String, tracks: List<MusicTrack>, listens: List<MusicListen>, playlists: List<MusicPlaylist>): MusicLibraryContents {
+        require(tracks.any { it.id == trackId }) { "歌曲已不在曲库中" }
+        return MusicLibraryContents(tracks.filterNot { it.id == trackId }, listens.filterNot { it.trackId == trackId },
+            playlists.map { it.copy(trackIds = it.trackIds.filterNot { id -> id == trackId }) })
+    }
 }
 
 data class BilibiliMusicEntry(
