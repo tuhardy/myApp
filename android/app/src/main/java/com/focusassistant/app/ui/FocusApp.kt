@@ -41,6 +41,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.focusassistant.app.AppCommands
 import com.focusassistant.app.data.ExportCodec
 import com.focusassistant.app.data.FocusRepository
 import com.focusassistant.app.data.MusicCacheBinding
@@ -271,13 +272,15 @@ class NativeUiModel : ViewModel() {
 }
 
 @Composable
-fun FocusApp(repository: FocusRepository, ui: NativeUiModel = viewModel(), quickHideToken: Int = 0, jobStopToken: Int = 0) {
+fun FocusApp(repository: FocusRepository, ui: NativeUiModel = viewModel()) {
     val context = LocalContext.current
+    val quickHideToken by AppCommands.quickHide.collectAsStateWithLifecycle()
+    val jobAssistToken by AppCommands.jobAssist.collectAsStateWithLifecycle()
     LaunchedEffect(quickHideToken) {
         if (quickHideToken > 0) ui.screen = Screen.PROJECTS
     }
-    LaunchedEffect(jobStopToken) {
-        if (jobStopToken > 0) ui.screen = Screen.JOB_ASSIST
+    LaunchedEffect(jobAssistToken) {
+        if (jobAssistToken > 0) ui.screen = Screen.JOB_ASSIST
     }
     val appContext = context.applicationContext
     val state by repository.state.collectAsStateWithLifecycle()
@@ -860,6 +863,9 @@ fun FocusApp(repository: FocusRepository, ui: NativeUiModel = viewModel(), quick
                         if (deleteSource) {
                             val ref = withContext(Dispatchers.IO) { MusicSources.resolve(appContext, track) }
                                 ?: error("未找到唯一的源目录，请通过右上角「＋」重新绑定包含该歌曲的目录后重试。")
+                            if (!MusicSources.canWrite(appContext, ref.treeUri)) {
+                                error("系统未授予源目录写入权限，请通过右上角「＋」重新绑定该目录后重试。")
+                            }
                             if (MusicSources.stored(track) != ref || track.sourcePathLabel != ref.label) repository.linkMusicTrackSource(track.id, ref)
                             sourceWarning = withContext(Dispatchers.IO) { MusicSources.deleteAudioAndCover(appContext, ref) }
                         }

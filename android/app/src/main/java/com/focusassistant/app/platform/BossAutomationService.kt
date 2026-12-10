@@ -24,6 +24,7 @@ import android.view.accessibility.AccessibilityWindowInfo
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
+import com.focusassistant.app.AppCommands
 import com.focusassistant.app.FocusApplication
 import com.focusassistant.app.MainActivity
 import com.focusassistant.app.R
@@ -343,9 +344,9 @@ class BossAutomationService : AccessibilityService() {
         pause("已暂停")
         masked = false
         overlay?.setMask(false)
+        AppCommands.requestQuickHide()
         startActivity(Intent(this, MainActivity::class.java).apply {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
-            putExtra(MainActivity.EXTRA_QUICK_HIDE, true)
         })
     }
 
@@ -372,9 +373,9 @@ class BossAutomationService : AccessibilityService() {
     private fun openJobAfterStop(current: BossTask, reason: String) {
         if (current == BossTask.DIAGNOSE || StopNotice.classify(reason) == StopCategory.USER_STOPPED) return
         runCatching {
+            AppCommands.requestJobAssist()
             startActivity(Intent(this, MainActivity::class.java).apply {
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
-                putExtra(MainActivity.EXTRA_JOB_STOP, true)
             })
         }.onFailure { BossAutomation.log("无法打开应用展示停止原因，请手动返回求职辅助页") }
     }

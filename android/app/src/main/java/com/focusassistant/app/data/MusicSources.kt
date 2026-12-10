@@ -57,6 +57,9 @@ internal object MusicSources {
 
     fun viewIntent(ref: MusicSourceRef): Intent = viewIntent(ref.treeUri, ref.directoryId)
 
+    fun canWrite(context: Context, treeUri: Uri): Boolean =
+        context.contentResolver.persistedUriPermissions.any { it.uri == treeUri && it.isWritePermission }
+
     fun viewRootIntent(directory: BoundMusicDirectory): Intent =
         viewIntent(directory.uri, DocumentsContract.getTreeDocumentId(directory.uri))
 
