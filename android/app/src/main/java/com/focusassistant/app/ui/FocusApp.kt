@@ -423,13 +423,16 @@ fun FocusApp(repository: FocusRepository, ui: NativeUiModel = viewModel()) {
         }
     }
     var rememberMusicDirectory by remember { mutableStateOf(false) }
-    val musicImportLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
+    val musicImportLauncher = rememberLauncherForActivityResult(com.focusassistant.app.data.MusicTreePicker()) { uri ->
         val rememberDirectory = rememberMusicDirectory
         rememberMusicDirectory = false
         if (uri != null) {
-            val bound = if (rememberDirectory) runCatching { MusicCacheBinding.bind(appContext, uri) }
-                .onFailure { ui.message("系统未允许记住目录，本次仍可正常导入。") }.getOrNull() else null
-            scanMusicDirectory(uri, bound?.label.orEmpty())
+            val bound = runCatching { MusicCacheBinding.bind(appContext, uri, rememberDirectory) }
+                .onFailure { ui.message("系统未允许授权该目录，本次仍可尝试导入。") }.getOrNull()
+            if (bound != null && !bound.canWrite) {
+                ui.message("系统只授予了读取权。导入可用；同时删除源文件前请重新选择该文件夹。")
+            }
+            scanMusicDirectory(bound?.uri ?: uri, if (rememberDirectory) bound?.label.orEmpty() else "")
         }
     }
     val musicCoverLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
@@ -861,11 +864,11 @@ fun FocusApp(repository: FocusRepository, ui: NativeUiModel = viewModel()) {
                     ui.perform {
                         var sourceWarning: String? = null
                         if (deleteSource) {
-                            val ref = withContext(Dispatchers.IO) { MusicSources.resolve(appContext, track) }
+                            val resolved = withContext(Dispatchers.IO) { MusicSources.resolve(appContext, track) }
                                 ?: error("未找到唯一的源目录，请通过右上角「＋」重新绑定包含该歌曲的目录后重试。")
-                            if (!MusicSources.canWrite(appContext, ref.treeUri)) {
-                                error("系统未授予源目录写入权限，请通过右上角「＋」重新绑定该目录后重试。")
-                            }
+                            val writableTree = MusicSources.writableTree(appContext, resolved.treeUri)
+                                ?: error("系统未授予源目录写入权限，请通过右上角「＋」重新选择该文件夹。")
+                            val ref = if (writableTree == resolved.treeUri) resolved else resolved.copy(treeUri = writableTree)
                             if (MusicSources.stored(track) != ref || track.sourcePathLabel != ref.label) repository.linkMusicTrackSource(track.id, ref)
                             sourceWarning = withContext(Dispatchers.IO) { MusicSources.deleteAudioAndCover(appContext, ref) }
                         }

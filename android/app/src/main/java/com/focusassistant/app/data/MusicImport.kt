@@ -24,27 +24,46 @@ internal data class BilibiliMusicSource(
 
 internal data class BilibiliMusicScan(val sources: List<BilibiliMusicSource>, val skipped: Int)
 
-internal data class BoundMusicDirectory(val uri: Uri, val label: String)
+internal data class BoundMusicDirectory(val uri: Uri, val label: String, val canWrite: Boolean = false)
+
+/** 系统文件选择器默认只给读取权；删除源文件需要同时申请写入并持久化。 */
+internal class MusicTreePicker : androidx.activity.result.contract.ActivityResultContracts.OpenDocumentTree() {
+    override fun createIntent(context: Context, input: Uri?): android.content.Intent {
+        return super.createIntent(context, input).addFlags(
+            android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION or
+                android.content.Intent.FLAG_GRANT_WRITE_URI_PERMISSION or
+                android.content.Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION or
+                android.content.Intent.FLAG_GRANT_PREFIX_URI_PERMISSION
+        )
+    }
+}
 
 /** 只持久化用户可访问的共享目录授权；不针对其他应用的 Android/data。 */
 internal object MusicCacheBinding {
     private const val PREFERENCES = "music-import-directory"
     private const val TREE = "tree"
 
-    fun bind(context: Context, uri: Uri): BoundMusicDirectory {
+    fun bind(context: Context, uri: Uri, remember: Boolean = true): BoundMusicDirectory {
         val resolver = context.contentResolver
-        val readWrite = android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION or android.content.Intent.FLAG_GRANT_WRITE_URI_PERMISSION
-        // 系统提供写授权时一并记住，供用户明确选择“同时删除音乐源文件”时使用；不支持写授权仍允许只读导入。
-        runCatching { resolver.takePersistableUriPermission(uri, readWrite) }
-            .recoverCatching { resolver.takePersistableUriPermission(uri, android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION) }
-            .getOrThrow()
-        val preferences = context.getSharedPreferences(PREFERENCES, Context.MODE_PRIVATE)
-        preferences.getString(TREE, null)?.takeIf { it != uri.toString() }?.let { previous ->
-            runCatching { resolver.releasePersistableUriPermission(Uri.parse(previous), readWrite) }
-                .recoverCatching { resolver.releasePersistableUriPermission(Uri.parse(previous), android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION) }
+        val read = android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION
+        val write = android.content.Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+        if (remember) {
+            runCatching { resolver.takePersistableUriPermission(uri, read or write) }
+                .recoverCatching {
+                    resolver.takePersistableUriPermission(uri, read)
+                    runCatching { resolver.takePersistableUriPermission(uri, write) }
+                }
+                .recoverCatching { resolver.takePersistableUriPermission(uri, read) }
+                .getOrThrow()
+            val preferences = context.getSharedPreferences(PREFERENCES, Context.MODE_PRIVATE)
+            preferences.getString(TREE, null)?.takeIf { it != uri.toString() }?.let { previous ->
+                runCatching { resolver.releasePersistableUriPermission(Uri.parse(previous), read or write) }
+                    .recoverCatching { resolver.releasePersistableUriPermission(Uri.parse(previous), read) }
+            }
+            preferences.edit().putString(TREE, uri.toString()).apply()
         }
-        preferences.edit().putString(TREE, uri.toString()).apply()
-        return BoundMusicDirectory(uri, BilibiliMusicImport.treeLabel(DocumentsContract.getTreeDocumentId(uri)))
+        val label = BilibiliMusicImport.treeLabel(DocumentsContract.getTreeDocumentId(uri))
+        return BoundMusicDirectory(uri, label, canWrite = writable(context, uri))
     }
 
     fun current(context: Context): BoundMusicDirectory? {
@@ -58,7 +77,20 @@ internal object MusicCacheBinding {
             clear(context)
             return null
         }
-        return BoundMusicDirectory(uri, BilibiliMusicImport.treeLabel(DocumentsContract.getTreeDocumentId(uri)))
+        return BoundMusicDirectory(uri, BilibiliMusicImport.treeLabel(DocumentsContract.getTreeDocumentId(uri)), canWrite = writable(context, uri))
+    }
+
+    fun writable(context: Context, treeUri: Uri): Boolean = writableUri(context, treeUri) != null
+
+    fun writableUri(context: Context, treeUri: Uri): Uri? {
+        val permissions = context.contentResolver.persistedUriPermissions.filter { it.isWritePermission }
+        permissions.firstOrNull { it.uri == treeUri }?.uri?.let { return it }
+        val treeId = runCatching { DocumentsContract.getTreeDocumentId(treeUri) }.getOrNull() ?: return null
+        // 只允许同一提供方、同一文档树的 URI 变体，不能跨来源套用写授权。
+        return permissions.firstOrNull { permission ->
+            permission.uri.authority == treeUri.authority &&
+                runCatching { DocumentsContract.getTreeDocumentId(permission.uri) }.getOrNull() == treeId
+        }?.uri
     }
 
     fun clear(context: Context) {
